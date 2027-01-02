@@ -37,7 +37,6 @@ from origin.services.milestone_service import ensure_backing_task
 from origin.services.task_cache import invalidate_project_tasks_cache
 from origin.services.task_project_move import collect_descendant_task_ids
 from origin.signals.task_signals import update_tasks_recorded
-from origin.views.utils.scope_guards import task_reader_ids
 
 
 class ConversionRefused(Exception):
@@ -118,11 +117,12 @@ def convert_task_to_milestone(task_id: int) -> MilestoneMaster:
             tags=row.tags,
             links=row.links,
         )
-        # A task has one assignee and a milestone has several: the one becomes the first.
+        # The task's assignee becomes the milestone's, and is not also a Collaborator.
         if row.assignee_id is not None:
             MilestoneAssignees.objects.create(
                 milestone=milestone, team=row.team, user_id=row.assignee_id
             )
+            row.collaborators.remove(row.assignee_id)
 
         # The row itself: saved (not a queryset update) so its history records the
         # milestone link and `ts_updated_at` moves. A root task has no sprint to keep.
@@ -154,7 +154,7 @@ def convert_milestone_to_task(milestone_id: int) -> tuple[TaskMaster, MilestoneM
 
     The tasks in the milestone stay where they are in the tree, now as sub-tasks of
     an ordinary task (they lose the milestone and its sprint). The milestone's
-    first assignee becomes the task's assignee and the others its collaborators;
+    assignee becomes the task's assignee and its Collaborators stay on the row;
     its folder and sprint go. The retired milestone remembers the task, so an old
     link can follow it.
     """
@@ -175,26 +175,15 @@ def convert_milestone_to_task(milestone_id: int) -> tuple[TaskMaster, MilestoneM
                 "This milestone's task was deleted, so it can't be converted.",
             )
 
-        assignee_ids = list(
+        assignee_id = (
             MilestoneAssignees.objects.filter(milestone=milestone)
-            .order_by("ts_created_at", "id")
             .values_list("user_id", flat=True)
+            .first()
         )
-        if assignee_ids:
-            row.assignee_id = assignee_ids[0]
-            others = [uid for uid in assignee_ids[1:] if uid != row.assignee_id]
-            # Added to whoever collaborates already; never replaced. Only those who can open
-            # the task they now collaborate on (a milestone's assignee may be a teammate who
-            # is not on the project, MIP-915): the others stay off, as a collaborator who
-            # cannot read the task is told about it for nothing (MIP-1567).
-            readers = task_reader_ids(
-                row.project_id, row.assignee_id, row.reporter_id, others, team_id=row.team_id
-            )
-            others = [uid for uid in others if str(uid) in readers]
-            if others:
-                row.collaborators.add(*others)
+        if assignee_id is not None:
+            row.assignee_id = assignee_id
             # Someone can't be both the assignee and a collaborator.
-            row.collaborators.remove(row.assignee_id)
+            row.collaborators.remove(assignee_id)
 
         row.is_milestone = False
         row.milestone = None

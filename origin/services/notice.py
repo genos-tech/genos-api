@@ -473,7 +473,8 @@ def _full_push_spec(act) -> dict | None:
             "category": category or "ai_app",
             "title": push_title(meta, app),
             "body": _truncate((items[0].get("title") if items else "") or ""),
-            "url": meta.get("url") or "/workspace",
+            # A change with no page of its own: the list that holds its row (MIP-4356).
+            "url": meta.get("url") or "/workspace/inbox/activities",
         }
 
     if atype == ActivityType.REACTION:

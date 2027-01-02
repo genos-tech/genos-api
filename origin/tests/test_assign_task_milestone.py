@@ -41,7 +41,7 @@ class AssignTaskMilestoneTests(MilestoneNoticeBase):
         self.assertEqual(out["assignee_id"], str(self.user3.id))
         self.assertEqual(out["milestone_id"], self.milestone.milestone_id)
         self.assertEqual(out["removed_assignee_ids"], [str(self.user2.id)])
-        self.assertIn("took 1 other assignee(s) off", out["__summary__"])
+        self.assertIn("replaced the milestone's previous assignee", out["__summary__"])
         self.edit_milestone()
         self.assertEqual(self.row().assignee_id, self.user3.id)
 

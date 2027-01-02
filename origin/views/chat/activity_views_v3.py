@@ -856,6 +856,10 @@ class ActivityReadAllView(AuthenticatedAPIView):
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
 
+# The most ids one push may carry (genos-sockets `MAX_ACTIVITY_READ_IDS`).
+_READ_PUSH_IDS = 200
+
+
 class ActivityReadBatchView(AuthenticatedAPIView):
     """Mark a specific SET of activities read in one request.
 
@@ -885,9 +889,21 @@ class ActivityReadBatchView(AuthenticatedAPIView):
                 {"error": "activity_ids must be a list of UUIDs."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        updated = Activity.objects.filter(
-            id__in=parsed, recipient=request.user, is_read=False
-        ).update(is_read=True)
+        # Which ones this changes, so the person's other devices can be told exactly that.
+        changed = list(
+            Activity.objects.filter(
+                id__in=parsed, recipient=request.user, is_read=False
+            ).values_list("id", flat=True)
+        )
+        updated = (
+            Activity.objects.filter(id__in=changed, is_read=False).update(is_read=True)
+            if changed
+            else 0
+        )
+        for start in range(0, len(changed), _READ_PUSH_IDS):
+            realtime_push.push_activity_read(
+                request.user.id, changed[start : start + _READ_PUSH_IDS], True
+            )
         return Response({"updated": updated}, status=status.HTTP_200_OK)
 
 

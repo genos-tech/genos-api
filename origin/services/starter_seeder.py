@@ -15,8 +15,8 @@ every task is assigned to the real owner, nothing sets `is_demo`, and
 the team is injected, never created. Deleting the seeded project is
 itself one of the tasks, so opting in is fully reversible.
 
-Every user gets separate English and Japanese projects, each with two
-milestones: the starter blueprint is the setup week (get the team in,
+Every user gets one project in their own language (`starter_language`:
+Japanese or English), with two milestones: the starter blueprint is the setup week (get the team in,
 make something real), and the examples blueprint is one worked example
 per trade — engineering, planning, marketing, research, studying,
 operations — because signup tells us nothing about what the person
@@ -55,6 +55,7 @@ from origin.services.demo_seeder import (
 )
 from origin.services.guide_notes import seed_guide_notes
 from origin.services.organisation_examples import create_organisation_examples
+from origin.services.starter_language import starter_language
 from origin.services.user_time import user_today
 
 log = logging.getLogger(__name__)
@@ -134,7 +135,7 @@ STARTER_BLUEPRINT = {
             ),
         },
         {
-            "title": "Ask Spotlight something about your workspace",
+            "title": "Ask Genos something about your workspace",
             "status": "Open",
             "priority": "Normal",
             "assignee": "demo",
@@ -146,7 +147,7 @@ STARTER_BLUEPRINT = {
                     "🧾 What to do",
                     [
                         "Press Cmd-K (Ctrl-K on Windows) and ask something like "
-                        '"what\'s due this week?". Spotlight reads your chats, '
+                        '"what\'s due this week?". Genos reads your chats, '
                         "tasks and notes — the more you put in, the better the "
                         "answers get.",
                     ],
@@ -520,13 +521,13 @@ JAPANESE_STARTER_BLUEPRINT = {
         },
         {
             **STARTER_BLUEPRINT["tasks"][2],
-            "title": "Spotlightにワークスペースについて質問する",
+            "title": "Genosにワークスペースについて質問する",
             "body": _body(
                 (
                     "🧾 やること",
                     [
                         "Cmd-K（WindowsではCtrl-K）を押し、「今週が締切のものは？」などと"
-                        "質問してみます。Spotlightはチャット、タスク、ノートを参照します。"
+                        "質問してみます。Genosはチャット、タスク、ノートを参照します。"
                         "情報を追加するほど、より的確な回答が得られます。",
                     ],
                 ),
@@ -764,7 +765,7 @@ TODO_BLUEPRINTS = (
                 "Look around the Getting started project",
                 "The tasks there double as a product tour — each one is a real action, not reading.",
             ),
-            ("Press Cmd-K and ask Spotlight anything", None),
+            ("Press Cmd-K and ask Genos anything", None),
             (
                 "Do the one example that matches your job",
                 "The 'Try Genos on real work' milestone has one for engineering, planning, "
@@ -780,7 +781,7 @@ TODO_BLUEPRINTS = (
                 "「Genosをはじめよう」プロジェクトを見て回る",
                 "各タスクは製品ツアーにもなっています。読むだけでなく、どれも実際に操作します。",
             ),
-            ("Cmd-Kを押してSpotlightに何か質問する", None),
+            ("Cmd-Kを押してGenosに何か質問する", None),
             (
                 "自分の仕事に合う活用例をひとつ試す",
                 "「実際の仕事でGenosを試す」マイルストーンには、エンジニアリング、"
@@ -882,12 +883,21 @@ def _create_starter_project(
         )
 
 
-def create_starter_workspace(user, team) -> None:
-    """Seed English and Japanese starter content for an existing real team.
+def create_starter_workspace(user, team, *, language: str | None = None) -> None:
+    """Seed the starter content, in the person's one language, for an existing real team.
 
-    One atomic block; raises on failure (the caller decides that a
-    failed seed must not fail team creation). Never touches `is_demo`.
+    `language` is `starter_language`'s answer; without it the account's own is used. One atomic
+    block; raises on failure (the caller decides that a failed seed must not fail team creation).
+    Never touches `is_demo`.
     """
+    language = language or starter_language(user)
+    japanese = language == "ja"
+    starter_blueprint, examples_blueprint = (
+        (JAPANESE_STARTER_BLUEPRINT, JAPANESE_EXAMPLES_BLUEPRINT)
+        if japanese
+        else (STARTER_BLUEPRINT, EXAMPLES_BLUEPRINT)
+    )
+    todo_blueprint = TODO_BLUEPRINTS[1 if japanese else 0]
     with transaction.atomic():
         # Membership first — the view creates only the TeamMaster row and
         # the client normally joins via a separate call, which is
@@ -900,20 +910,16 @@ def create_starter_workspace(user, team) -> None:
                 "code", flat=True
             )
         )
-        for starter_blueprint, examples_blueprint in (
-            (STARTER_BLUEPRINT, EXAMPLES_BLUEPRINT),
-            (JAPANESE_STARTER_BLUEPRINT, JAPANESE_EXAMPLES_BLUEPRINT),
-        ):
-            _create_starter_project(
-                user,
-                team,
-                starter_blueprint,
-                examples_blueprint,
-                taken_codes,
-            )
+        _create_starter_project(
+            user,
+            team,
+            starter_blueprint,
+            examples_blueprint,
+            taken_codes,
+        )
 
-        # Seed the guide once, after both localized projects are complete.
-        seed_guide_notes(user, team)
+        # Seed the guide once, after the project is complete.
+        seed_guide_notes(user, team, language=language)
 
         today = user_today(user)
         group = ToDoGroup.objects.create(
@@ -922,39 +928,38 @@ def create_starter_workspace(user, team) -> None:
             local_date=today,
             is_completed=False,
         )
-        for category_order, todo_blueprint in enumerate(TODO_BLUEPRINTS):
-            category = ToDoCategory.objects.create(
-                team=team,
-                user=user,
-                name=todo_blueprint["category"],
-                sort_order=category_order,
-            )
+        category = ToDoCategory.objects.create(
+            team=team,
+            user=user,
+            name=todo_blueprint["category"],
+            sort_order=0,
+        )
+        sample_data.mark(
+            team, sample_data.SEEDER_STARTER, sample_data.TODO_CATEGORY, category.category_id
+        )
+        for item_order, (title, notes) in enumerate(todo_blueprint["items"]):
+            item_fields = {
+                "group": group,
+                "category": category,
+                "title": title,
+                "sort_order": item_order,
+            }
+            if notes is not None:
+                item_fields["notes"] = _text_body(notes)
+            item = ToDoItem.objects.create(**item_fields)
             sample_data.mark(
-                team, sample_data.SEEDER_STARTER, sample_data.TODO_CATEGORY, category.category_id
+                team,
+                sample_data.SEEDER_STARTER,
+                sample_data.TODO_ITEM,
+                item.item_id,
+                sample_data.fingerprint(item.title, item.notes),
             )
-            for item_order, (title, notes) in enumerate(todo_blueprint["items"]):
-                item_fields = {
-                    "group": group,
-                    "category": category,
-                    "title": title,
-                    "sort_order": item_order,
-                }
-                if notes is not None:
-                    item_fields["notes"] = _text_body(notes)
-                item = ToDoItem.objects.create(**item_fields)
-                sample_data.mark(
-                    team,
-                    sample_data.SEEDER_STARTER,
-                    sample_data.TODO_ITEM,
-                    item.item_id,
-                    sample_data.fingerprint(item.title, item.notes),
-                )
 
         # The example department (MIP-1690): label, mention group, team folders, projects, chats.
         # It runs in its own savepoint (inside the function), so if it fails it leaves nothing
         # half-made, the starter above is kept and the team is not lost.
         try:
-            create_organisation_examples(user, team)
+            create_organisation_examples(user, team, locale=language)
         except Exception:  # noqa: BLE001 — the rest of the starter must survive
             log.exception("organisation examples failed for team=%s", team.team_id)
 

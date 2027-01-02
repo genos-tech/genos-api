@@ -280,13 +280,10 @@ def plan_refusals(project: ProjectMaster, args: dict[str, Any]) -> list[str]:
     milestone = args.get("milestone")
     inherited = None
     if isinstance(milestone, dict):
-        ids = []
-        for uid in milestone.get("assignee_ids") or []:
-            if uid and str(uid) not in ids:
-                ids.append(str(uid))
-        inherited = ids[0] if len(ids) == 1 else None
+        # The first sent is the milestone's assignee, and its tasks inherit them (MIP-4385).
+        inherited = next((str(uid) for uid in milestone.get("assignee_ids") or [] if uid), None)
         values = {
-            "assignee_id": ids[0] if ids else None,
+            "assignee_id": inherited,
             "tags": milestone.get("tags"),
             "priority": milestone.get("priority"),
             "effort_level": milestone.get("effort_level"),

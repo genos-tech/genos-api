@@ -619,6 +619,9 @@ _PUBLIC_DRF = {
     "api/v2/user/password-reset/request/",
     "api/v2/user/password-reset/confirm/",
     "api/v2/user/verify-email/",
+    # MIP-4355: the same link, opened in the app. Single-use token; from our own pages only; a
+    # session only together with the sign-up browser's HttpOnly secret. Throttled.
+    "api/v2/user/verify-email/signin/",
     "api/v2/user/verify-email/resend/",
     # MIP-3495: sign-in for the Genos apps through the browser. Each answers 404 until
     # APP_BROWSER_SIGNIN_ENABLED; throttled per IP. Start needs an app on the fixed list, the

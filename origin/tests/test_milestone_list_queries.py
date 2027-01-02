@@ -136,7 +136,7 @@ class MilestoneListBase(BaseAPITestCase):
     def _full_milestone(self, title, minutes):
         """A milestone with everything that used to cost a query of its own."""
         m = self._milestone(title)
-        for person in self.people[:2]:
+        for person in self.people[:1]:
             MilestoneAssignees.objects.create(milestone=m, user=person, team=self.team)
         m.task.collaborators.add(self.people[2], self.people[3])
         self._task(f"{title}-fk-open", milestone=m)
@@ -295,12 +295,9 @@ class MilestoneListQueryCountTests(MilestoneListBase):
 class MilestoneListPayloadTests(MilestoneListBase):
     def build_fixture(self):
         """Four milestones, each shaped differently; every timestamp fixed."""
-        # Alpha: 3 assignees, one collaborator, FK + child tasks of every kind. The
-        # assignees are added in the order unmodified `main` happened to return them
-        # (its read was unordered; the new one orders by row id, by decision).
+        # Alpha: one assignee, one collaborator, FK + child tasks of every kind.
         alpha = self._milestone("Alpha", reporter=self.user)
-        for person in (self.people[0], self.people[1], self.people[2]):
-            MilestoneAssignees.objects.create(milestone=alpha, user=person, team=self.team)
+        MilestoneAssignees.objects.create(milestone=alpha, user=self.people[0], team=self.team)
         alpha.task.collaborators.add(self.people[3])
         self._task("a-fk-open", milestone=alpha)
         self._task("a-fk-closed", milestone=alpha, status="Closed")
@@ -424,23 +421,6 @@ class MilestoneListPayloadTests(MilestoneListBase):
             single = json.loads(JSONRenderer().render(_serialize_milestone(m)))
             self.assertEqual(item, single)
 
-    def test_assignees_come_in_the_order_they_were_added(self):
-        """Ordered by the join row's id. Rewriting the first row's indexed
-        column moves it to the end of the table's physical order (and of the
-        index's), which an unordered read would show."""
-        m = self._milestone("Ordered")
-        rows = [
-            MilestoneAssignees.objects.create(milestone=m, user=p, team=self.team)
-            for p in (self.people[3], self.people[1], self.people[4])
-        ]
-        MilestoneAssignees.objects.filter(pk=rows[0].pk).update(team=None)
-        MilestoneAssignees.objects.filter(pk=rows[0].pk).update(team=self.team)
-        (item,) = self._list().json()["milestones"]
-        self.assertEqual(
-            [a["userId"] for a in item["assignees"]],
-            [str(self.people[3].id), str(self.people[1].id), str(self.people[4].id)],
-        )
-
 
 # Captured from the endpoint on unmodified `main` for `build_fixture` above.
 EXPECTED_KEY_ORDER = [
@@ -537,22 +517,6 @@ EXPECTED_MILESTONES = [
                 "email": "person0@example.com",
                 "profileImageUrl": None,
             },
-            {
-                "userId": "userId#4",
-                "username": "person1",
-                "firstName": None,
-                "lastName": None,
-                "email": "person1@example.com",
-                "profileImageUrl": None,
-            },
-            {
-                "userId": "userId#5",
-                "username": "person2",
-                "firstName": None,
-                "lastName": None,
-                "email": "person2@example.com",
-                "profileImageUrl": None,
-            },
         ],
         "tasksTotal": 5,
         "tasksClosed": 2,
@@ -634,7 +598,7 @@ EXPECTED_MILESTONES = [
         "lastProgressAt": None,
         "assignees": [
             {
-                "userId": "userId#6",
+                "userId": "userId#4",
                 "username": "person4",
                 "firstName": None,
                 "lastName": None,
@@ -658,7 +622,7 @@ EXPECTED_MILESTONES = [
         "folderId": None,
         "reporterId": "reporterId#3",
         "reporter": {
-            "userId": "userId#7",
+            "userId": "userId#5",
             "username": "person5",
             "firstName": None,
             "lastName": None,
@@ -681,7 +645,7 @@ EXPECTED_MILESTONES = [
         "customFieldValues": {},
         "collaborators": [
             {
-                "userId": "userId#4",
+                "userId": "userId#6",
                 "username": "person1",
                 "firstName": None,
                 "lastName": None,

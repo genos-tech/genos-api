@@ -313,6 +313,10 @@ class EachV1ToolStoresWhatItsUndoNeeds(CaptureBase):
             },
         )
         task = TaskMaster.objects.get(title="Fresh")
+        self.assertEqual(
+            event["undo"].pop("task"),
+            {"task_id": task.task_id, "project_id": self.project.project_id, "title": "Fresh"},
+        )
         self.assertStamp(step, event, "create_task")
         image = step.undo_json["image"]
         self.assertEqual(image["task_id"], task.task_id)

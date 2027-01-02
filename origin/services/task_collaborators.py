@@ -129,11 +129,11 @@ def task_readers_among(task_id, candidates) -> set[str]:
 
 def assignee_and_reporter_ids(task_id) -> set[str]:
     """The people the task is FOR, as strings, whether or not they can open it: its assignee and
-    its reporter, and for a milestone's backing task every assignee of the milestone too.
+    its reporter, and for a milestone's backing task the milestone's assignee too.
 
-    A milestone copies only its FIRST assignee onto its backing task (`assignee_id`), so the
-    others are read from `MilestoneAssignees`; its reporter is mirrored onto the backing task's
-    `reporter_id` (`sync_backing_task`). Two queries however many people there are.
+    A milestone's assignee is read from `MilestoneAssignees` (the row that holds it); its
+    reporter is mirrored onto the backing task's `reporter_id` (`sync_backing_task`). Two
+    queries.
 
     Not filtered by the read rule: pass the result through `task_readers_among`.
     """
@@ -159,8 +159,8 @@ def assignee_and_reporter_ids(task_id) -> set[str]:
 
 def task_holder_ids(task_id) -> set[str]:
     """Everyone who holds the task, as strings, whether or not they can open it: its assignee,
-    its reporter and its collaborators, and for a milestone's backing task every assignee of the
-    milestone too (MIP-3054).
+    its reporter and its collaborators, and for a milestone's backing task the milestone's
+    assignee too (MIP-3054).
 
     This is who a notice about the task is for. The reporter belongs here as much as the
     assignee does: they filed it and are waiting on it, and a comment nobody told them about is
@@ -265,7 +265,7 @@ def refuse_new_milestone_people(milestone, project, data) -> str | None:
     PATCH (MIP-915): the people it names in `assignee_ids`, `reporter_id` and
     `collaborators`, judged against `project`, the one it will be in.
 
-    A milestone's assignees are readers (`milestone_acl_user_ids`,
+    A milestone's assignee is a reader (`milestone_acl_user_ids`,
     `LabelAccess.milestone_readable`), and its collaborators and reporter ride
     on its backing task, where they are the same grants as on any task. People
     already on the milestone are not judged again.
@@ -286,7 +286,10 @@ def refuse_new_milestone_people(milestone, project, data) -> str | None:
             }
     people = [("`reporter_id`", [data.get("reporter_id")], already_reporter)]
     if isinstance(assignees, list):
-        people.append(("`assignee_ids`", assignees, already_assigned))
+        # Only the first of several is the assignee (MIP-4385): the others are offered as
+        # Collaborators, and one who may not be is left off and named, not refused.
+        first = next((raw for raw in assignees if raw not in (None, "")), None)
+        people.append(("`assignee_ids`", [first], already_assigned))
     if isinstance(collaborators, list):
         # A milestone's collaborators ride on its backing task: they have to be able to open it.
         people.append(("`collaborators`", collaborators, already_collaborating, may_collaborate))
@@ -318,6 +321,17 @@ def sync_task_collaborators(task, raw_ids) -> None:
         except (ValueError, AttributeError, TypeError):
             continue
     valid = list(CustomUser.objects.filter(id__in=candidate_ids).values_list("id", flat=True))
+    if task.is_milestone:
+        # Nobody is both a milestone's assignee and its Collaborator (MIP-4385). Every save of
+        # a milestone's Collaborators comes through here.
+        from origin.models.task.milestone_models import MilestoneAssignees  # noqa: PLC0415
+
+        assigned = set(
+            MilestoneAssignees.objects.filter(
+                milestone__task_id=task.task_id, milestone__is_deleted=False
+            ).values_list("user_id", flat=True)
+        )
+        valid = [pk for pk in valid if pk not in assigned]
     # The acting member's ledger notes who was added and who was taken off (MIP-1085):
     # nothing else saves it. Only when something can be written for them, so a member
     # who opted out costs no extra query.

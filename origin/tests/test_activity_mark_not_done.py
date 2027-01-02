@@ -81,6 +81,43 @@ class ActivityReadFlagTests(FeedBase):
         self.push.assert_not_called()
 
 
+class ActivityReadBatchPushTests(FeedBase):
+    """MIP-4356: "mark all as read" in Inbox > Activities reads rows in one request."""
+
+    def setUp(self):
+        super().setUp()
+        self.chat = self.group_chat(self.user, self.user2)
+        patcher = mock.patch.object(realtime_push, "push_activity_read")
+        self.push = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def put(self, ids):
+        return self.client.put(
+            "/api/v3/activities/read-batch/",
+            {"activity_ids": [str(i) for i in ids]},
+            format="json",
+        )
+
+    def test_only_what_changed_is_told(self):
+        unread, done = self.activity(self.chat), self.activity(self.chat)
+        theirs = self.activity(self.chat)
+        Activity.objects.filter(pk=done.pk).update(is_read=True)
+        Activity.objects.filter(pk=theirs.pk).update(recipient=self.user2)
+        self.assertEqual(self.put([unread.id, done.id, theirs.id]).json(), {"updated": 1})
+        self.push.assert_called_once_with(self.user.id, [unread.id], True)
+        self.assertFalse(Activity.objects.get(pk=theirs.pk).is_read)
+
+    def test_nothing_changed_tells_nobody(self):
+        self.assertEqual(self.put([uuid.uuid4()]).json(), {"updated": 0})
+        self.push.assert_not_called()
+
+    def test_many_are_told_in_parts_the_sockets_accept(self):
+        rows = [self.activity(self.chat) for _ in range(201)]
+        self.assertEqual(self.put([row.id for row in rows]).json(), {"updated": 201})
+        sizes = [len(call.args[1]) for call in self.push.call_args_list]
+        self.assertEqual(sizes, [200, 1])
+
+
 @override_settings(SOCKETS_INTERNAL_URL="http://sockets:1", SOCKETS_INTERNAL_SECRET="s")
 class PushActivityReadTests(FeedBase):
     def test_posts_ids_and_the_flag_after_commit(self):

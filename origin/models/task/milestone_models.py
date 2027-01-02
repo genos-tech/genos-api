@@ -163,7 +163,9 @@ class MilestoneMaster(models.Model):
 
 
 class MilestoneAssignees(models.Model):
-    """Multi-assignee join between milestones and users."""
+    """A milestone's assignee: at most one row per milestone (MIP-4385). More people are
+    Collaborators, on the milestone's backing task. Written by
+    `milestone_service.sync_milestone_assignees`."""
 
     team = models.ForeignKey(
         TeamMaster,
@@ -192,7 +194,8 @@ class MilestoneAssignees(models.Model):
             models.UniqueConstraint(
                 fields=["milestone", "user"],
                 name="unique_milestone_assignee",
-            )
+            ),
+            models.UniqueConstraint(fields=["milestone"], name="one_assignee_per_milestone"),
         ]
 
 

@@ -356,12 +356,12 @@ class MilestoneCardRefreshTests(CardPostBase):
         self.assertIn("Sprint: Sprint 7", _text(self._card().body))
 
     def test_changing_the_assignees_updates_the_assignees_row(self):
-        self._update(assignee_ids=[str(self.user.id), str(self.user2.id)])
+        self._update(assignee_ids=[str(self.user.id)])
 
-        # The reporter, then the assignees oldest-added first: user2 was there, user is new.
+        # The reporter, then the assignee, who replaced user2.
         self.assertEqual(
             _mention_ids(self._card().body),
-            [str(self.user.id), str(self.user2.id), str(self.user.id)],
+            [str(self.user.id), str(self.user.id)],
         )
 
     def test_deleting_the_milestone_says_so_on_its_card(self):

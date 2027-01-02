@@ -19,13 +19,13 @@ can answer with citations. Placement follows from the ACL:
 Seeded from `TeamMembersView.post` (the client calls /team/join/ both
 after creating a team and on every team switch, so existing users pick
 the guide up on their next switch) and from the starter seeder.
-Idempotency is the `TeamMembers.guide_seeded_at` stamp — durable on
-purpose: personal-folder deletion is a HARD recursive delete, so a user
-who deleted both editions is not re-ambushed on every team switch.
-If one edition exists and the other is missing, the missing language is
-repaired; this also adds Japanese for users who received the English-only
-guide before the Japanese edition shipped. Re-seeding both deleted
-editions is a deliberate `force=True` support action.
+A person gets one edition, in their own language (MIP-4355,
+`starter_language`). Idempotency is the `TeamMembers.guide_seeded_at`
+stamp — durable on purpose: personal-folder deletion is a HARD recursive
+delete, so a user who deleted the guide is not re-ambushed on every team
+switch. Without a stamp, an edition that is there is left alone.
+Re-seeding deleted editions is a deliberate `force=True` support action,
+which makes both.
 
 Where the text comes from (MIP-2324): the manual is written once, in genos-frontend, and copied into
 `origin/services/manual/` by `scripts/sync_manual.py`. For every language that has a copy,
@@ -60,6 +60,7 @@ from origin.services import guide_manual, mcp_oauth, start_here_note
 from origin.services.collab_push import push_note_body_now
 from origin.services.demo_seeder import _body
 from origin.services.guide_company_notes import COMPANY_NOTES
+from origin.services.starter_language import starter_language
 from origin.views.utils.note_version import keep_current_state, snapshot_note_version
 
 log = logging.getLogger(__name__)
@@ -3868,15 +3869,15 @@ def _replace_if_unedited(note_id: int, title: str, previous: frozenset, body: li
     return True
 
 
-def seed_guide_notes(user, team, *, force: bool = False) -> bool:
-    """Create both language editions of the Genos Guide for (user, team).
+def seed_guide_notes(user, team, *, force: bool = False, language: str | None = None) -> bool:
+    """Create the Genos Guide for (user, team), in the person's language.
 
-    Returns True when at least one language folder was created. The membership
-    stamp is the primary idempotency guard, so a user who deletes the guide
-    keeps it deleted. Without a stamp, existing language folders are retained
-    and only missing editions are created. `force=True` deliberately performs
-    that repair even for stamped memberships. Raises on failure; callers treat
-    seeding as best-effort.
+    `language` is `starter_language`'s answer; without it the account's own is used.
+    Returns True when a folder was created. The membership stamp is the primary
+    idempotency guard, so a user who deletes the guide keeps it deleted. Without a
+    stamp, an edition that is there is retained. `force=True` creates every missing
+    edition, also for stamped memberships. Raises on failure; callers treat seeding
+    as best-effort.
     """
 
     # The person's team-less "Start here" note (MIP-1555) belongs to the first team
@@ -3896,15 +3897,12 @@ def seed_guide_notes(user, team, *, force: bool = False) -> bool:
                 name__in=(GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME),
             ).values_list("name", flat=True)
         )
-        if (
-            not force
-            and membership is not None
-            and membership.guide_seeded_at is not None
-            and (not existing_folder_names or len(existing_folder_names) == 2)
-        ):
+        if not force and membership is not None and membership.guide_seeded_at is not None:
             return False
 
-        for locale, (folder_name, _) in _EDITIONS.items():
+        wanted = _EDITIONS if force else (language or starter_language(user),)
+        for locale in wanted:
+            folder_name = _EDITIONS[locale][0]
             if folder_name in existing_folder_names:
                 continue
             guide_notes = current_guide_notes(locale)

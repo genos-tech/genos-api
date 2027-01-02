@@ -1423,6 +1423,11 @@
         "task"
       ],
       "words": {
+        "message": {
+          "title": "Claude deleted task WEB-7 Fix the login page",
+          "text": "Fix the login page",
+          "opens": "/workspace/tasks/project/900201/task/900101"
+        },
         "card": {
           "title": "Claude deleted task WEB-7",
           "text": "Fix the login page",
@@ -1430,11 +1435,6 @@
         },
         "phone": {
           "title": "Claude deleted task WEB-7",
-          "text": "Fix the login page",
-          "opens": "/workspace/tasks/project/900201/task/900101"
-        },
-        "message": {
-          "title": "Claude deleted task WEB-7 Fix the login page",
           "text": "Fix the login page",
           "opens": "/workspace/tasks/project/900201/task/900101"
         }
@@ -1564,17 +1564,17 @@
         "message": {
           "title": "Claude deleted milestone Launch",
           "text": "Launch",
-          "opens": "/workspace/chat"
+          "opens": "/workspace/inbox/activities"
         },
         "card": {
           "title": "Claude deleted milestone Launch",
           "text": "Launch",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         },
         "phone": {
           "title": "Claude deleted milestone Launch",
           "text": "Launch",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         }
       }
     },
@@ -1642,17 +1642,17 @@
         "message": {
           "title": "Claude deleted note Ideas for spring",
           "text": "Ideas for spring",
-          "opens": "/workspace/chat"
+          "opens": "/workspace/inbox/activities"
         },
         "card": {
           "title": "Claude deleted note Ideas for spring",
           "text": "Ideas for spring",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         },
         "phone": {
           "title": "Claude deleted note Ideas for spring",
           "text": "Ideas for spring",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         }
       }
     },
@@ -1771,15 +1771,15 @@
       "words": {
         "message": {
           "title": "Claude was refused many requests in a minute",
-          "opens": "/workspace/chat"
+          "opens": "/workspace/inbox/activities"
         },
         "card": {
           "title": "Claude was refused many requests in a minute",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         },
         "phone": {
           "title": "Claude was refused many requests in a minute",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         }
       }
     },
@@ -1795,17 +1795,17 @@
         "message": {
           "title": "Claude was connected to your account",
           "text": "Claude Code",
-          "opens": "/workspace/chat"
+          "opens": "/workspace/inbox/activities"
         },
         "card": {
           "title": "Claude was connected to your account",
           "text": "Claude Code",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         },
         "phone": {
           "title": "Claude was connected to your account",
           "text": "Claude Code",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         }
       }
     },
@@ -1844,6 +1844,11 @@
       "email": null,
       "silenced_by": [],
       "words": {
+        "message": {
+          "title": "Claude created milestone Launch with 12 tasks",
+          "text": "Launch",
+          "opens": "/workspace/tasks/project/900201/milestone/900401"
+        },
         "card": {
           "title": "Claude created milestone Launch",
           "text": "Launch",
@@ -1851,11 +1856,6 @@
         },
         "phone": {
           "title": "Claude created milestone Launch",
-          "text": "Launch",
-          "opens": "/workspace/tasks/project/900201/milestone/900401"
-        },
-        "message": {
-          "title": "Claude created milestone Launch with 12 tasks",
           "text": "Launch",
           "opens": "/workspace/tasks/project/900201/milestone/900401"
         }
@@ -1873,17 +1873,17 @@
         "message": {
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
           "text": "My script",
-          "opens": "/workspace/chat"
+          "opens": "/workspace/inbox/activities"
         },
         "card": {
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
           "text": "My script",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         },
         "phone": {
           "title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.",
           "text": "My script",
-          "opens": "/workspace"
+          "opens": "/workspace/inbox/activities"
         }
       }
     },
@@ -1897,7 +1897,7 @@
       "silenced_by": [],
       "words": {
         "message": {
-          "title": "Your AI answer is ready • Spotlight",
+          "title": "Your AI answer is ready • Genos",
           "text": "What is late?",
           "opens": "the answer"
         },
@@ -1921,7 +1921,7 @@
       "silenced_by": [],
       "words": {
         "message": {
-          "title": "Your AI answer didn't finish • Spotlight",
+          "title": "Your AI answer didn't finish • Genos",
           "text": "What is late?",
           "opens": "the answer"
         },

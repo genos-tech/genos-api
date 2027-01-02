@@ -35,7 +35,7 @@ from django.db import transaction
 from apis.request_id import log_failure
 from origin.models.common.user_models import CustomUser
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
-from origin.models.task.milestone_models import MilestoneMaster
+from origin.models.task.milestone_models import MilestoneAssignees, MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
@@ -464,6 +464,28 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
             current_people,
             readers=(task.assignee_id, task.reporter_id),
         )
+        # Nobody is both a milestone's assignee and its Collaborator (MIP-4385): said, not
+        # refused. `sync_task_collaborators` keeps them off whoever writes.
+        if task.is_milestone:
+            assigned = {
+                str(uid)
+                for uid in MilestoneAssignees.objects.filter(
+                    milestone__task_id=task.task_id, milestone__is_deleted=False
+                ).values_list("user_id", flat=True)
+            }
+            if both := [uid for uid in planned_people if uid in assigned]:
+                planned_people = [uid for uid in planned_people if uid not in assigned]
+                left_out.append(
+                    {
+                        "kind": "collaborators",
+                        "message": (
+                            "The milestone's assignee is not also listed as a Collaborator, so "
+                            "they were left off `collaborators`."
+                        ),
+                        "user_ids": both,
+                        "candidates": [],
+                    }
+                )
         if set(planned_people) != current_people:
             new_collaborators = planned_people
             changed.append("collaborators" if planned_people else "collaborators(cleared)")
@@ -796,7 +818,8 @@ UPDATE_TASK = Tool(
         "move the task, and `project_id` moves it, with its sub-tasks, to "
         "another project; send only one of the three per call, and send "
         "`collaborators` and `custom_fields` apart from `project_id`. "
-        "`tags` and `collaborators` REPLACE the whole set; an unknown tag "
+        "`tags` and `collaborators` REPLACE the whole set (a milestone's too, on "
+        "its own task); an unknown tag "
         "name is refused. `fetch_task` first, so you don't propose a no-op."
     ),
     parameters_schema={

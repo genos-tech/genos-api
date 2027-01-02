@@ -344,6 +344,11 @@ urlpatterns = [
         name="verify_email",
     ),
     path(
+        "api/v2/user/verify-email/signin/",
+        VerifyEmailSignInView.as_view(),
+        name="verify_email_sign_in",
+    ),
+    path(
         "api/v2/user/verify-email/resend/",
         ResendVerificationView.as_view(),
         name="resend_verification",

@@ -457,6 +457,22 @@ def step_info(step: Any) -> dict[str, Any] | None:
         "tool_name": step.tool_name,
         "available_until": until.isoformat(),
         "undone_at": step.undone_at.isoformat() if step.undone_at else None,
+        **_made_task(undo_json),
+    }
+
+
+def _made_task(undo_json: dict[str, Any]) -> dict[str, Any]:
+    """`task` for a step that made one, so that the person can be told which and open it."""
+    entity = undo_json.get("entity") or {}
+    title = ((undo_json.get("image") or {}).get("fingerprint") or {}).get("title")
+    if undo_json.get("tool") != "create_task" or not title or "task_id" not in entity:
+        return {}
+    return {
+        "task": {
+            "task_id": entity["task_id"],
+            "project_id": entity.get("project_id"),
+            "title": title,
+        }
     }
 
 
@@ -466,7 +482,7 @@ def event_info(step: Any) -> dict[str, Any] | None:
     info = step_info(step)
     if info is None:
         return None
-    return {"step_id": info["step_id"], "available_until": info["available_until"]}
+    return {k: info[k] for k in ("step_id", "available_until", "task") if k in info}
 
 
 # --------------------------------------------------------------------------- #

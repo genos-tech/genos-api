@@ -342,7 +342,7 @@ LIST_MILESTONES = Tool(
         "(use it e.g. to attach a plan note to the milestone; null on "
         "legacy milestones); display_id is that task's display id (PRJ-123), "
         "the name people use for the milestone. Each row also carries its "
-        "folder_id, sprint_id and assignee_ids; `folders` lists the milestone "
+        "folder_id, sprint_id and assignee_ids (one at most); `folders` lists the milestone "
         "folders ({folder_id, project_id, name, milestones_open, milestones_total}) "
         "of the projects in scope, for manage_milestone. Scoped to milestones in projects the "
         "current user is a member of."

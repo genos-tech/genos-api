@@ -44,7 +44,7 @@ class FreshSignupStarterMIP1864(BaseAPITestCase):
             )
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED, resp.data)
         team = TeamMaster.objects.get(team_id=resp.data["teamDetails"]["teamId"])
-        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 4)
+        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 3)
 
     def test_fresh_account_with_box_unticked_gets_no_starter(self):
         client, user = self._fresh_user_client()

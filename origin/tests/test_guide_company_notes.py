@@ -151,21 +151,19 @@ class CompanyNotesSeedingTests(BaseAPITestCase):
             )
         )
 
-    def test_a_new_member_gets_both_company_notes_in_both_folders(self):
+    def test_a_new_member_gets_both_company_notes_in_their_language(self):
         team = TeamMaster.objects.create(
             team_name="Seeded", team_email="seeded@example.com", owner=self.user
         )
         TeamMembers.objects.get_or_create(team=team, attendee=self.user)
-        seed_guide_notes(self.user, team)
+        for language, folder in (("en", GUIDE_FOLDER_NAME), ("ja", JAPANESE_GUIDE_FOLDER_NAME)):
+            seed_guide_notes(self.user, team, language=language)
+            TeamMembers.objects.filter(team=team, attendee=self.user).update(guide_seeded_at=None)
 
-        self.assertLessEqual(
-            {ORGANISING_TITLE["en"], SETUP_TITLE["en"]},
-            self._folder_titles(self.user, team, GUIDE_FOLDER_NAME),
-        )
-        self.assertLessEqual(
-            {ORGANISING_TITLE["ja"], SETUP_TITLE["ja"]},
-            self._folder_titles(self.user, team, JAPANESE_GUIDE_FOLDER_NAME),
-        )
+            self.assertLessEqual(
+                {ORGANISING_TITLE[language], SETUP_TITLE[language]},
+                self._folder_titles(self.user, team, folder),
+            )
 
 
 class AddCompanyGuideNotesTests(BaseAPITestCase):
@@ -177,12 +175,13 @@ class AddCompanyGuideNotesTests(BaseAPITestCase):
             team_name="Old", team_email="old@example.com", owner=self.user
         )
         TeamMembers.objects.get_or_create(team=self.team, attendee=self.user)
-        seed_guide_notes(self.user, self.team)
+        # Both folders, as the members seeded before MIP-4355 have them.
+        seed_guide_notes(self.user, self.team, force=True)
         self.other_team = TeamMaster.objects.create(
             team_name="Other", team_email="other@example.com", owner=self.user
         )
         TeamMembers.objects.get_or_create(team=self.other_team, attendee=self.user)
-        seed_guide_notes(self.user, self.other_team)
+        seed_guide_notes(self.user, self.other_team, force=True)
         self.titles = {
             ORGANISING_TITLE["en"],
             SETUP_TITLE["en"],

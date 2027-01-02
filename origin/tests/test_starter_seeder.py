@@ -65,58 +65,64 @@ class StarterWorkspaceTests(BaseAPITestCase):
         reindex.assert_called_once_with(team.team_id)
 
     def test_opt_in_seeds_the_full_starter_content(self):
-        team = self._create_team(with_starter=True)
+        self._assert_starter_content("en", STARTER_BLUEPRINT, EXAMPLES_BLUEPRINT)
 
-        project_blueprints = (
-            (STARTER_BLUEPRINT, EXAMPLES_BLUEPRINT),
-            (JAPANESE_STARTER_BLUEPRINT, JAPANESE_EXAMPLES_BLUEPRINT),
-        )
-        # The two starter projects, plus the example department's two (MIP-1690).
-        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 4)
-        for starter_blueprint, examples_blueprint in project_blueprints:
-            project = ProjectMaster.objects.get(team=team, project_name=starter_blueprint["name"])
-            self.assertEqual(str(project.owner_id), str(self.user.id))
+    def test_a_japanese_account_gets_the_same_content_in_japanese_only(self):
+        self.user.language = "ja"
+        self.user.save(update_fields=["language"])
 
-            tasks = TaskMaster.objects.filter(team=team, project=project)
-            # Both blueprints' tasks, plus one backing task per milestone.
-            self.assertEqual(
-                tasks.count(),
-                len(starter_blueprint["tasks"]) + len(examples_blueprint["tasks"]) + 2,
-            )
-            # Every task belongs to the real user — no bot residue possible.
-            for task in tasks:
-                self.assertEqual(str(task.assignee_id), str(self.user.id))
-                self.assertEqual(str(task.reporter_id), str(self.user.id))
+        self._assert_starter_content("ja", JAPANESE_STARTER_BLUEPRINT, JAPANESE_EXAMPLES_BLUEPRINT)
 
-            self.assertEqual(
-                ProjectTags.objects.filter(project=project).count(),
-                len(starter_blueprint["tags"]),
-            )
-
-        self.assertEqual(TaskDependency.objects.filter(team=team).count(), 2)
+    def _assert_starter_content(self, language, starter_blueprint, examples_blueprint):
+        from origin.models.note.personal_note_models import PersonalNoteFolder
         from origin.services.guide_notes import (
             GUIDE_FOLDER_NAME,
             JAPANESE_GUIDE_FOLDER_NAME,
             current_guide_notes,
         )
 
+        team = self._create_team(with_starter=True)
+
+        # The starter project, plus the example department's two (MIP-1690).
+        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 3)
+        project = ProjectMaster.objects.get(team=team, project_name=starter_blueprint["name"])
+        self.assertEqual(str(project.owner_id), str(self.user.id))
+
+        tasks = TaskMaster.objects.filter(team=team, project=project)
+        # Both blueprints' tasks, plus one backing task per milestone.
+        self.assertEqual(
+            tasks.count(),
+            len(starter_blueprint["tasks"]) + len(examples_blueprint["tasks"]) + 2,
+        )
+        # Every task belongs to the real user — no bot residue possible.
+        for task in tasks:
+            self.assertEqual(str(task.assignee_id), str(self.user.id))
+            self.assertEqual(str(task.reporter_id), str(self.user.id))
+
+        self.assertEqual(
+            ProjectTags.objects.filter(project=project).count(),
+            len(starter_blueprint["tags"]),
+        )
+        self.assertEqual(TaskDependency.objects.filter(team=team).count(), 1)
         self.assertEqual(
             PersonalNoteMaster.objects.filter(team=team, owner=self.user).count(),
-            # The guide notes in both languages, plus the example department's three team notes.
-            len(current_guide_notes("en")) + len(current_guide_notes("ja")) + 3,
+            # The guide notes, plus the example department's three team notes.
+            len(current_guide_notes(language)) + 3,
         )
-        from origin.models.note.personal_note_models import PersonalNoteFolder
-
-        for folder_name in (GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME):
-            self.assertTrue(
+        self.assertEqual(
+            list(
                 PersonalNoteFolder.objects.filter(
-                    team=team, owner=self.user, name=folder_name
-                ).exists()
-            )
+                    team=team,
+                    owner=self.user,
+                    name__in=(GUIDE_FOLDER_NAME, JAPANESE_GUIDE_FOLDER_NAME),
+                ).values_list("name", flat=True)
+            ),
+            [JAPANESE_GUIDE_FOLDER_NAME if language == "ja" else GUIDE_FOLDER_NAME],
+        )
         self.assertEqual(
             ToDoItem.objects.filter(group__team=team, group__user=self.user).count(),
-            # Six starter items, plus the example department's one.
-            7,
+            # Three starter items, plus the example department's one.
+            4,
         )
         # Membership was seeded, so the client's follow-up join is a no-op.
         self.assertTrue(TeamMembers.objects.filter(team=team, attendee=self.user).exists())
@@ -216,7 +222,7 @@ class StarterWorkspaceTests(BaseAPITestCase):
         team = self._create_team(with_starter=True)
         delete_demo_environment(self.user)  # returns early: is_demo False
         self.assertTrue(TeamMaster.objects.filter(team_id=team.team_id).exists())
-        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 4)
+        self.assertEqual(ProjectMaster.objects.filter(team=team).count(), 3)
 
     def test_without_opt_in_nothing_is_seeded(self):
         team = self._create_team(with_starter=None)
