@@ -78,6 +78,7 @@ from origin.services.project_statuses import (
     is_same_status_id,
     pick_custom_status,
 )
+from origin.services.realtime_push import signed_by_sockets
 from origin.services.task_assignment_notice import (
     notify_milestone_assigned,
     notify_task_assigned,
@@ -3064,7 +3065,11 @@ class TaskCommentsView(AuthenticatedAPIView):
                 body=comment_obj.comment_body,
             ):
                 activities = []
-            activities_wire = activities_wire_for_recipients(activities) if activities else []
+            activities_wire = (
+                activities_wire_for_recipients(activities, notices=signed_by_sockets(request))
+                if activities
+                else []
+            )
             # A guest is told only of the people mentioned directly (MIP-2798).
             comment_mentioned_ids = mention_ids_filter(
                 team_id=task_team_id(task_id),
@@ -3437,7 +3442,11 @@ class TaskCommentReactionView(AuthenticatedAPIView):
                 "created": added.created,
                 # The author's feed row, which the handler sends to their open app (MIP-4151):
                 # the same contract as a comment's. Empty when nobody is to be told.
-                "_v3_activities": activities_wire_for_recipients(activities) if activities else [],
+                "_v3_activities": activities_wire_for_recipients(
+                    activities, notices=signed_by_sockets(request)
+                )
+                if activities
+                else [],
             },
             status=status.HTTP_201_CREATED if added.created else status.HTTP_200_OK,
         )

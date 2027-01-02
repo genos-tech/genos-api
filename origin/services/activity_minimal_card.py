@@ -518,16 +518,22 @@ def minimal_wire(data: dict) -> dict:
     return out
 
 
-def activities_wire(activities: Iterable[Any]) -> list:
+def activities_wire(activities: Iterable[Any], *, notices: bool = False) -> list:
     """`ActivitySerializer(activities, many=True).data`, with a stranger to the task shown the
-    minimal card. For the response a write hands the sockets service to relay."""
+    minimal card. For the response a write hands the sockets service to relay.
+
+    `notices`: each row also says what its recipient is told (MIP-4133). Only for rows that stay
+    on the server side of the recipient: that tells whether they muted the place, so the one who
+    wrote must not read it in the answer."""
     from origin.serializers.chat.unified_serializers import ActivitySerializer
-    from origin.services import row_notice
 
     rows = [a for a in activities if a is not None]
     data = ActivitySerializer(rows, many=True).data
     minimal = minimal_card_ids_failing_closed(rows)
     if minimal:
         data = [minimal_wire(d) if row.id in minimal else d for row, d in zip(rows, data)]
-    row_notice.add_to_rows(rows, data, minimal=minimal)
+    if notices:
+        from origin.services import row_notice
+
+        row_notice.add_to_rows(rows, data, minimal=minimal)
     return data

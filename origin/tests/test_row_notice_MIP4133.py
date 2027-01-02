@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import re
+import time
 import uuid
 from unittest import mock
 
+from django.conf import settings
 from django.db import connection
 from django.test import override_settings
 from django.test.utils import CaptureQueriesContext
@@ -39,6 +41,25 @@ def dated(words: str) -> str:
 
 
 class RowNoticeWorld(NotificationWorld):
+    # Whether the writes are made as genos-sockets makes them: signed, with the writer's token.
+    signed = True
+
+    def as_(self, person):
+        client = super().as_(person)
+        if self.signed:
+            auth = client._credentials["HTTP_AUTHORIZATION"]
+            now = str(int(time.time()))
+            client.credentials(
+                HTTP_AUTHORIZATION=auth,
+                HTTP_X_GENOS_TIMESTAMP=now,
+                HTTP_X_GENOS_SIGNATURE=realtime_push._sign(
+                    settings.SOCKETS_INTERNAL_SECRET,
+                    now,
+                    realtime_push.relay_body(auth.removeprefix("Bearer ")),
+                ),
+            )
+        return client
+
     def cards(self) -> list[dict]:
         """The cards sent to open pages by the last event."""
         return [
@@ -51,11 +72,11 @@ class RowNoticeWorld(NotificationWorld):
 
     def out(self, case: dict, **chosen):
         with self.instead():
-            settings = {}
+            switched = {}
             if not case.get("on_at_first", True):
-                settings[case["switch"]] = True
-            if settings or chosen:
-                self.chooses(category_settings=settings, **chosen)
+                switched[case["switch"]] = True
+            if switched or chosen:
+                self.chooses(category_settings=switched, **chosen)
             out = self.happen(case["id"])
             return out, self.cards()
 
@@ -100,6 +121,25 @@ class EveryCaseTests(RowNoticeWorld):
         self.assertEqual(
             [r["notice"] for r in rows], [{"silent": "the person muted where it happened"}]
         )
+
+    def test_a_writer_who_calls_the_api_reads_no_notice(self):
+        """The answer to a direct call holds the rows. A notice there would tell the writer that
+        somebody muted them."""
+        self.signed = False
+        for case_id in ("chat_mention.person", "task_comment_mention.person", "reaction.person"):
+            out, _ = self.out(CASES[case_id])
+            rows = [e["data"] for e in out.live if e["event"] == "activity.created"]
+            self.assertTrue(rows, case_id)
+            self.assertEqual([r for r in rows if "notice" in r], [], case_id)
+
+    def test_a_card_that_fails_costs_no_push(self):
+        with (
+            mock.patch.object(row_notice, "openable_team_id", side_effect=RuntimeError("no")),
+            self.assertLogs("origin.services.row_notice", "WARNING"),
+        ):
+            out, cards = self.out(CASES["join_team_request.person"])
+        self.assertEqual(cards, [])
+        self.assertTrue(out.push)
 
     def test_one_read_of_preferences_and_none_per_row(self):
         """A message to a group files a row per member: the notices ask for them together."""

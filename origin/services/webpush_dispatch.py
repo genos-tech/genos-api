@@ -777,16 +777,14 @@ def dispatch_push_for_inbox_item(item, *, title: str | None = None, body: str = 
     `body` is the card's second line (empty for every item but a report)."""
     if item is None:
         return
+    _push_inbox_item(item, title=title, body=body)
+    # The open pages get the same words, whether or not anything can be pushed (MIP-4133). After
+    # the push, so that nothing here holds it back.
     if settings.NOTICE_ON_ROWS_ENABLED:
-        # The open pages get the same words, whether or not anything can be pushed.
-        team_id = getattr(item, "team_id", None)
-        row_notice.send_inbox_card(
-            item,
-            title=title,
-            body=body,
-            team_id=openable_team_id(item.receiver_id, team_id) if team_id else None,
-            icon=_avatar_url(getattr(item, "sender", None)),
-        )
+        row_notice.send_inbox_card(item, title=title, body=body)
+
+
+def _push_inbox_item(item, *, title: str | None, body: str) -> None:
     if not push_configured():
         return
     try:

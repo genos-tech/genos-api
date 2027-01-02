@@ -19,11 +19,12 @@ from django.conf import settings
 from apis.request_id import describe_exception
 from origin.models.common.notification_models import NotificationPreference
 from origin.models.common.user_models import CustomUser
-from origin.services import message_words, realtime_push
+from origin.services import after_save, message_words, realtime_push
 from origin.services.activity_minimal_card import (
     minimal_card_ids_failing_closed,
     notice_links_failing_open,
 )
+from origin.services.direct_chat_membership import openable_team_id
 from origin.services.notice import (
     PUSH,
     Notice,
@@ -126,12 +127,14 @@ def _wire(notice: Notice | Silence, language: str | None) -> dict:
     }
 
 
-def send_inbox_card(item, *, title: str | None, body: str, team_id, icon: str | None) -> None:
-    """The notice of an Inbox item, to the receiver's open pages. `team_id` is the item's team when
-    they can open it, for the link. Never raises."""
+def send_inbox_card(item, *, title: str | None, body: str) -> None:
+    """The notice of an Inbox item, to the receiver's open pages. Sent on the live lane, so a slow
+    sockets service delays no push. Never raises."""
     if not settings.NOTICE_ON_ROWS_ENABLED:
         return
     try:
+        from origin.services.webpush_dispatch import _avatar_url  # noqa: PLC0415 - it imports this
+
         notice = inbox_notice(item, PUSH, title=title, body=body)
         if isinstance(notice, Silence):
             return
@@ -139,9 +142,13 @@ def send_inbox_card(item, *, title: str | None, body: str, team_id, icon: str | 
         if isinstance(words, message_words.Said):
             words = words.in_language(_languages_of([item.receiver_id]).get(str(item.receiver_id)))
         url = notice.url
-        if team_id:
+        item_team = getattr(item, "team_id", None)
+        if item_team and (team_id := openable_team_id(item.receiver_id, item_team)):
             url += f"{'&' if '?' in url else '?'}team={team_id}"
-        realtime_push.send_app_card(
+        after_save.submit(
+            after_save.LIVE,
+            f"user:{item.receiver_id}",
+            realtime_push.send_app_card,
             item.receiver_id,
             {
                 "id": uuid.uuid4().hex,
@@ -150,7 +157,7 @@ def send_inbox_card(item, *, title: str | None, body: str, team_id, icon: str | 
                 "title": notice.title,
                 "body": words,
                 "url": url,
-                "icon": icon,
+                "icon": _avatar_url(getattr(item, "sender", None)),
                 "messageId": None,
             },
         )

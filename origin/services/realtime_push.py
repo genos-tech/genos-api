@@ -426,7 +426,8 @@ def push_activities(activities) -> None:
         from origin.services.activity_minimal_card import activities_wire  # noqa: PLC0415
 
         payloads: list[dict[str, Any]] = []
-        for wire in json.loads(JSONRenderer().render(activities_wire(rows))):
+        wires = activities_wire(rows, notices=True)
+        for wire in json.loads(JSONRenderer().render(wires)):
             recipient = wire.get("recipientUserId") if isinstance(wire, dict) else None
             if recipient:
                 payloads.append(_within_limit({"userId": str(recipient), "activity": wire}))

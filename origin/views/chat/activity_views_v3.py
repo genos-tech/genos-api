@@ -66,6 +66,7 @@ from origin.services.channel_scope import (
     team_activity_of_reader_q,
     team_activity_q,
 )
+from origin.services.realtime_push import signed_by_sockets
 from origin.services.unread_badge import reader_ref
 from origin.services.v3_activity import (
     LINE_EDITED_TS,
@@ -977,7 +978,12 @@ class ActivitySurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
+            {
+                "activities": activities_wire(
+                    block_effects.rows_for_response(request, rows),
+                    notices=signed_by_sockets(request),
+                )
+            },
             status=status.HTTP_201_CREATED,
         )
 
@@ -1073,7 +1079,12 @@ class ActivityCommentSurfaceView(AuthenticatedAPIView):
 
         schedule_push_for_activities(rows)
         return Response(
-            {"activities": activities_wire(block_effects.rows_for_response(request, rows))},
+            {
+                "activities": activities_wire(
+                    block_effects.rows_for_response(request, rows),
+                    notices=signed_by_sockets(request),
+                )
+            },
             status=status.HTTP_201_CREATED,
         )
 

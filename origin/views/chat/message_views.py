@@ -811,7 +811,10 @@ class MessagesDeltaView(AuthenticatedAPIView):
         ):
             activities = []
         activity_rows = ActivitySerializer(activities, many=True, context={"message_memo": {}}).data
-        row_notice.add_to_rows(activities, activity_rows)
+        # Only genos-sockets takes the rows out of the answer: a writer calling the API must
+        # not read who muted them.
+        if realtime_push.signed_by_sockets(request):
+            row_notice.add_to_rows(activities, activity_rows)
         # A genos-sockets that can rebuild the rows asks for them with the shared parts
         # written once (MIP-2896); any other caller gets whole rows, as before.
         if body.get("compact_activities") is True:
