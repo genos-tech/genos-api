@@ -134,7 +134,7 @@ STARTER_BLUEPRINT = {
             ),
         },
         {
-            "title": "Ask Spotlight something about your workspace",
+            "title": "Ask Genos something about your workspace",
             "status": "Open",
             "priority": "Normal",
             "assignee": "demo",
@@ -146,7 +146,7 @@ STARTER_BLUEPRINT = {
                     "🧾 What to do",
                     [
                         "Press Cmd-K (Ctrl-K on Windows) and ask something like "
-                        '"what\'s due this week?". Spotlight reads your chats, '
+                        '"what\'s due this week?". Genos reads your chats, '
                         "tasks and notes — the more you put in, the better the "
                         "answers get.",
                     ],
@@ -520,13 +520,13 @@ JAPANESE_STARTER_BLUEPRINT = {
         },
         {
             **STARTER_BLUEPRINT["tasks"][2],
-            "title": "Spotlightにワークスペースについて質問する",
+            "title": "Genosにワークスペースについて質問する",
             "body": _body(
                 (
                     "🧾 やること",
                     [
                         "Cmd-K（WindowsではCtrl-K）を押し、「今週が締切のものは？」などと"
-                        "質問してみます。Spotlightはチャット、タスク、ノートを参照します。"
+                        "質問してみます。Genosはチャット、タスク、ノートを参照します。"
                         "情報を追加するほど、より的確な回答が得られます。",
                     ],
                 ),
@@ -764,7 +764,7 @@ TODO_BLUEPRINTS = (
                 "Look around the Getting started project",
                 "The tasks there double as a product tour — each one is a real action, not reading.",
             ),
-            ("Press Cmd-K and ask Spotlight anything", None),
+            ("Press Cmd-K and ask Genos anything", None),
             (
                 "Do the one example that matches your job",
                 "The 'Try Genos on real work' milestone has one for engineering, planning, "
@@ -780,7 +780,7 @@ TODO_BLUEPRINTS = (
                 "「Genosをはじめよう」プロジェクトを見て回る",
                 "各タスクは製品ツアーにもなっています。読むだけでなく、どれも実際に操作します。",
             ),
-            ("Cmd-Kを押してSpotlightに何か質問する", None),
+            ("Cmd-Kを押してGenosに何か質問する", None),
             (
                 "自分の仕事に合う活用例をひとつ試す",
                 "「実際の仕事でGenosを試す」マイルストーンには、エンジニアリング、"
