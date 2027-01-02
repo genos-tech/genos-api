@@ -37,11 +37,14 @@ def _chat(kind=ChannelKind.GM, title="Design"):
 
 
 class MentionWordsTests(SimpleTestCase):
-    def test_a_row_that_names_no_place_says_what_kind_of_thing_it_is_in(self):
+    def test_the_line_under_a_mention_in_a_task_or_a_note(self):
         for surface, meta, line in (
             (SURFACE_PERSONAL_NOTE, {}, "In a note"),
             (SURFACE_CHAT_NOTE, {"noteTitle": "  "}, "In a note"),
-            (SURFACE_TASK_NOTE, {"noteTitle": "Login plan"}, "In a task"),
+            # A project's note that belongs to no task has no task id to show.
+            (SURFACE_TASK_NOTE, {"noteTitle": "Login plan"}, "Login plan"),
+            (SURFACE_TASK_NOTE, {}, "In a note"),
+            (SURFACE_TASK_NOTE, {"displayId": "WEB-7", "noteTitle": "Login plan"}, "WEB-7"),
             (SURFACE_TASK_BODY, {}, "In a task"),
             (SURFACE_TASK_BODY, {"isComment": True}, "In a comment"),
             (SURFACE_PERSONAL_NOTE, {"isComment": True, "noteTitle": 7}, "In a comment"),

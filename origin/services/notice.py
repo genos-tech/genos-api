@@ -396,18 +396,17 @@ _SURFACE_MENTION_SWITCH = {
 
 
 def _where_mentioned(act) -> str:
-    """The line under "X mentioned you" for a mention in a task or a note: the task's id, or the
-    note's title, as the row holds them (the server reads both from the task or note). A row with
-    neither says what kind of thing it is in."""
+    """The line under "X mentioned you" for a mention in a task or a note: the task's id in a
+    task and in a task's note, else the note's title, as the row holds them (the server reads
+    both from the task or note). A row with neither says what kind of thing it is in."""
     meta = act.meta or {}
     in_task = act.surface_type in (SURFACE_TASK_BODY, SURFACE_TASK_NOTE)
-    name = meta.get("displayId" if in_task else "noteTitle")
-    name = " ".join(name.split()) if isinstance(name, str) else ""
-    if name:
-        return _truncate(name)
+    for value in (meta.get("displayId") if in_task else None, meta.get("noteTitle")):
+        if name := " ".join(value.split()) if isinstance(value, str) else "":
+            return _truncate(name)
     if meta.get("isComment"):
         return "In a comment"
-    return "In a task" if in_task else "In a note"
+    return "In a task" if act.surface_type == SURFACE_TASK_BODY else "In a note"
 
 
 def _chat_mention_switch(message) -> str:

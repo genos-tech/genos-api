@@ -107,9 +107,7 @@ class DocumentCommentEmailTextTests(SendBase):
         )
         self.tick()
 
-        self.assert_sent_without_the_words(
-            self.colleague, f"{self.user.username} mentioned you"
-        )
+        self.assert_sent_without_the_words(self.colleague, f"{self.user.username} mentioned you")
 
     def test_a_comment_an_ai_app_writes_on_a_note(self):
         note = self.note(self.colleague)
