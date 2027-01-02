@@ -16,6 +16,7 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
+from origin.models.task.task_ai_ask_models import TaskAiAsk
 from origin.models.task.task_models import TaskComments
 from origin.search_engine.purge import purge_task_comment
 from origin.services import realtime_push, unified_writer, v3_activity
@@ -52,6 +53,8 @@ def soft_delete_comment(comment: TaskComments, *, index_after_commit: bool = Fal
         comment.is_deleted = True
         comment.comment_body = []
         comment.save(update_fields=["is_deleted", "comment_body", "ts_updated_at"])
+        # An ask keeps its own copy of the words (MIP-4335): it goes with them.
+        TaskAiAsk.objects.filter(task_id=comment.task_id, comment_id=comment.comment_id).delete()
         # Tombstone the v3 mirror too: the PM task thread renders comments only
         # through it, so skipping this leaves the deleted comment on screen.
         unified_writer.soft_delete_task_comment_as_thread_reply(

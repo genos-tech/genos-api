@@ -57,6 +57,7 @@ from origin.search_engine.agent.tools.blocknote_md import (
 # Importing it keeps that single source of truth rather than growing a
 # second copy here that drifts the first time a writer invents a shape.
 from origin.search_engine.text_extraction import _top_level_blocks, chip_label, extract_text
+from origin.services.mention_extractor import AI_APP_MENTION_ID
 
 # Blocks that form a tight run — consecutive items are one markdown list,
 # not separate paragraphs.
@@ -415,6 +416,9 @@ def _chip(node: dict[str, Any]) -> str:
     if not label:
         return ""
     props = node.get("props") or {}
+    # "AI app" (MIP-4335) is no person: plain words, never a user chip to read back.
+    if node["type"] == "mention" and props.get("userId") == AI_APP_MENTION_ID:
+        return label
     # A compact task chip (MIP-739) shows its id alone; written that way
     # its label is what `blocknote_md` reads back as compact.
     if node["type"] == "hashTask" and props.get("labelMode") == "id" and props.get("displayId"):

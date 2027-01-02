@@ -39,6 +39,7 @@ from origin.models.task.task_models import *
 from origin.search_engine.purge import purge_task
 from origin.serializers.task.task_serializers import *
 from origin.services import (
+    ai_asks,
     automation_engine,
     block_effects,
     message_mention_view,
@@ -3041,6 +3042,8 @@ class TaskCommentsView(AuthenticatedAPIView):
                 comment_obj = serializer.save()
                 correlation.done(comment_obj.pk, comment_obj.task.team_id)
         if comment_obj is not None:
+            # "@AI app" typed here is an ask of the writer's own AI apps (MIP-4335).
+            ai_asks.after_new_comment(request, comment_obj)
             # Webhook, v3 thread mirror, mention + participant activities
             # and web push all live in `task_comment_fanout`, shared with
             # the agent's `add_comment` tool so both produce the same
@@ -3125,6 +3128,7 @@ class TaskCommentsView(AuthenticatedAPIView):
             message = lock_live_comment(message)
             if message is None:
                 return _no_comment()
+            ask_before = ai_asks.before_edit(request, message)
             serializer = TaskCommentsSerializer(message, data=update_data, partial=True)
             valid = serializer.is_valid()
             if valid:
@@ -3138,6 +3142,7 @@ class TaskCommentsView(AuthenticatedAPIView):
                         body=serializer.instance.comment_body,
                     )
         if valid:
+            ai_asks.after_edit(request, serializer.instance, ask_before)
             realtime_push.push_task_comment(int(task_id), int(comment_id), realtime_push.EDITED)
             return Response(
                 {**serializer.data, **_comment_broadcast_context(task_id)},

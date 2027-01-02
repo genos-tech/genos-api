@@ -3496,6 +3496,12 @@ AGENT_CHANGE_READS = os.environ.get("AGENT_CHANGE_READS", "false").lower() == "t
 # unchanged). Off by default; the app's open-questions read answers an empty list while it is off.
 AGENT_QUESTIONS = os.environ.get("AGENT_QUESTIONS", "false").lower() == "true"
 
+# --- Ask your AI app from a task comment (MIP-4335) ---
+# AI_APP_ASKS lets "@AI app" in a comment a person typed become an ask of their own AI apps: shown by
+# get_task and get_my_briefing, marked Done by add_comment's `answers_ask`. Off by default: nothing
+# is filed, listed or published, and the app does not offer the row.
+AI_APP_ASKS = os.environ.get("AI_APP_ASKS", "false").lower() == "true"
+
 # --- Genos Skills (MIP-2040) ---
 # GENOS_SKILLS turns the skills REST API on (`/api/v2/skills/`); off, every route answers 404 as
 # if it did not exist. Dark-shipped: the page, the `/` picker and the runner are later tasks.

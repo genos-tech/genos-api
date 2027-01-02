@@ -1073,6 +1073,8 @@ REGISTRY = {
     "origin.views.task.tidy_views.TidyPlacesView": checked("tidy_fix"),
     "origin.views.task.tidy_views.TidyUndoView": checked("tidy_fix"),
     # views.task.task_delivery_views
+    "origin.views.task.task_ai_ask_views.TaskAiAsksView": checked("can_access_task"),
+    "origin.views.task.task_ai_ask_views.TaskAiAskActView": checked("can_access_task"),
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"
     ),

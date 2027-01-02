@@ -1,4 +1,4 @@
-from origin.services.mention_extractor import table_cells
+from origin.services.mention_extractor import AI_APP_MENTION_ID, table_cells
 
 
 class extractMentionedUsers:
@@ -19,7 +19,8 @@ class extractMentionedUsers:
             t = c.get("type")
             if t == "mention":
                 uid = (c.get("props") or {}).get("userId")
-                if uid:
+                # The "AI app" mention is no person (MIP-4335).
+                if uid and uid != AI_APP_MENTION_ID:
                     self.mentioned_user_ids.add(uid)
             elif t == "mentionGroup":
                 gid = (c.get("props") or {}).get("groupId")

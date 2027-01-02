@@ -28,6 +28,7 @@ from origin.views.task.task_activity_views import (
     TaskBodyRestoreView,
     TaskVelocityView,
 )
+from origin.views.task.task_ai_ask_views import TaskAiAskActView, TaskAiAsksView
 from origin.views.task.task_change_reads_views import TaskChangeReadsView
 from origin.views.task.task_delivery_views import TaskDeliveryListView
 from origin.views.task.task_export_views import TaskExportView
@@ -162,6 +163,16 @@ urlpatterns = [
         "api/v2/task/questions/answer/",
         AnswerTaskQuestionView.as_view(http_method_names=["post", "options"]),
         name="task_questions_answer",
+    ),
+    path(
+        "api/v2/task/asks/by-task/",
+        TaskAiAsksView.as_view(http_method_names=["get", "options"]),
+        name="task_ai_asks_by_task",
+    ),
+    path(
+        "api/v2/task/asks/act/",
+        TaskAiAskActView.as_view(http_method_names=["post", "options"]),
+        name="task_ai_asks_act",
     ),
     path(
         "api/v2/task/agentPresence/",
