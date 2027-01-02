@@ -26,6 +26,7 @@ ACTIONS: dict[tuple[str, str], str] = {
     ("commented", "comment"): "ai_app_task_commented",
     ("commented", "note"): "ai_app_note_commented",
     ("deleted", "comment"): "ai_app_comment_deleted",
+    ("deleted", "task"): "ai_app_task_deleted",
     ("created", "milestone"): "ai_app_milestone_created",
     ("status", "milestone"): "ai_app_milestone_status",
     ("deleted", "milestone"): "ai_app_milestone_deleted",
@@ -51,6 +52,7 @@ BULK_THRESHOLD = 10
 ON_BY_DEFAULT = frozenset(
     {
         "ai_app_comment_deleted",
+        "ai_app_task_deleted",
         "ai_app_milestone_deleted",
         "ai_app_note_deleted",
         "ai_app_todo_deleted",

@@ -7,13 +7,14 @@ a MCP write succeeds, the key's owner gets an `ActivityType.AI_APP` row ("Claude
 15 tasks in QR") that rides the same feed, live push and Web Push as anyone else's activity.
 
 **Which writes.** Creates (a task, a task plan, a milestone, a note, a comment, a to-do), status
-changes (a task or milestone's status, close and delete included) and the deletes of those
-kinds. The small edits (tags, links, deliveries, dependencies, folder moves, favourites,
+changes (a task or milestone's status, close included) and the deletes of those kinds (a task is
+deleted by its status, and is told as a delete). The small edits (tags, links, deliveries, dependencies, folder moves, favourites,
 reactions, calendar events, project settings) would be most of the volume and say little: they
 stay silent. `RULES` is the whole list; a tool not in it never notifies.
 
 **One notice per CALL**, not per row: a plan that makes 15 tasks is one notice counting 15, with
-up to `MAX_ITEMS` of them named.
+up to `MAX_ITEMS` of them named. A plan under a new milestone names the milestone and counts 1,
+but what it changed (the milestone and its tasks) is what the 10-or-more rule reads.
 
 **Switches** (MIP-1452). Their own group: `NotificationPreference.enable_ai_apps` is the master, and
 `category_settings` has one key per ACTION ("task created", "note deleted", ...; the table is
@@ -79,11 +80,18 @@ class Notice:
     status: str | None = None
     # A plan that creates a milestone: how many tasks went with it.
     task_count: int | None = None
+    # How many items the call changed, where that is more than `count` says in words (a new
+    # milestone with its tasks). The 10-or-more rule reads it.
+    changed: int | None = None
     # What was done, for a verb that covers several acts (`share` | `unshare`, `add` | `set_role`
     # | `remove`, `oauth` | `api_key`): a fact for the client's wording, never a sentence.
     action: str | None = None
     # More facts for the row, merged into `meta` (a refusal burst: how many in how many seconds).
     extra: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def size(self) -> int:
+        return self.changed or self.count
 
 
 def _clip(text: Any) -> str:
@@ -213,7 +221,12 @@ def _task_plan(args, payload) -> Notice | None:
     if args.get("milestone") and payload.get("milestone"):
         milestone = {**payload["milestone"], "project_id": project_id}
         return Notice(
-            VERB_CREATED, "milestone", 1, [_milestone_item(milestone)], task_count=len(tasks)
+            VERB_CREATED,
+            "milestone",
+            1,
+            [_milestone_item(milestone)],
+            task_count=len(tasks),
+            changed=1 + len(tasks),
         )
     if not tasks:
         return None
@@ -238,6 +251,9 @@ def _updated_task(args, payload) -> Notice | None:
         title=payload.get("title"),
         project_id=payload.get("project_id"),
     )
+    # A task keeps its row when it is deleted, so its link still opens it.
+    if payload.get("status") == "Deleted":
+        return Notice(VERB_DELETED, "task", 1, [item])
     return Notice(VERB_STATUS, "task", 1, [item], status=payload.get("status"))
 
 
@@ -532,9 +548,9 @@ def _enabled(user_id, notice: Notice) -> bool:
     )
     key = switches.key_for(notice.verb, notice.kind)
     if row is None:
-        return switches.allows({}, key, notice.count)
+        return switches.allows({}, key, notice.size)
     master, settings = row
-    return bool(master) and switches.allows(settings, key, notice.count)
+    return bool(master) and switches.allows(settings, key, notice.size)
 
 
 def notify_owner(
@@ -662,7 +678,7 @@ def _emit(user, team_id, credential, tool_name: str, notice: Notice) -> Activity
     if notice.action:
         meta["action"] = notice.action
     meta.update(notice.extra)
-    if switches.is_bulk(notice.count):
+    if switches.is_bulk(notice.size):
         meta["bulk"] = True
     # The official family of the connected app (`claude` | `chatgpt`), for its icon on the
     # notice (MIP-1571); absent for any other app, an API key, and every older notice. The
