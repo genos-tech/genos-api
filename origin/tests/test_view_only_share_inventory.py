@@ -72,6 +72,7 @@ NOT_A_SHARED_WRITE = {
     "task_recent_views.RecordTaskOpenView post": "the person's own recents",
     "automation_views.AutomationRuleDryRunView post": "writes nothing",
     "task_title_hint_views.TaskTitleHintView post": "writes nothing",
+    "prj_views.FirstProjectView post": "makes the person's own project, in their own team",
     "prj_views.JoinProjectView post": "own membership of a team project",
     "prj_views.LeaveProjectView post": "leaving stays open",
     "activity_views_v3.ActivityReadView put": "own read state",

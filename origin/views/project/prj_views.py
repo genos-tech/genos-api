@@ -18,6 +18,7 @@ from origin.services import huddles, stored_files
 from origin.services.archive import archived_project_response
 from origin.services.custom_fields import CUSTOM_FIELD_TYPES, validate_field_options
 from origin.services.external_grants import external_objects_for_member
+from origin.services.first_project import ensure_own_project
 from origin.services.hidden_scope import (
     project_code_visibly_taken,
     project_name_taken_for,
@@ -585,6 +586,27 @@ class ProjectMasterView(AuthenticatedAPIView):
                 {"message": "Project not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
+
+class FirstProjectView(AuthenticatedAPIView):
+    """`POST /project/first/` `{team_id, name}`: the plain project a new person writes their first
+    task in, made now when they have none (MIP-4355, see `services/first_project`).
+
+    200 `{projectId, created}`. The owner is always the caller, `name` is the app's word in the
+    person's language. A demo account gets 409: its workspace is not the person's.
+    """
+
+    def post(self, request):
+        body = body_object(request)
+        team_id = body.get("team_id")
+        if res := require_team_member_or_response(request.user, team_id):
+            return res
+        if request.user.is_demo:
+            return Response({"reason": "demo"}, status=status.HTTP_409_CONFLICT)
+        project, created = ensure_own_project(
+            request.user, team_id, body.get("name"), request=request
+        )
+        return Response({"projectId": project.project_id, "created": created})
 
 
 class CheckProjectExistsView(AuthenticatedAPIView):

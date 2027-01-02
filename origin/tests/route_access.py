@@ -943,6 +943,7 @@ REGISTRY = {
     "origin.views.project.prj_views.CheckProjectExistsView": checked(
         "require_team_member_or_response"
     ),
+    "origin.views.project.prj_views.FirstProjectView": checked("require_team_member_or_response"),
     "origin.views.project.prj_views.JoinProjectFromInboxView": self_only(_INBOX),
     "origin.views.project.prj_views.JoinProjectView": checked("is_project_member"),
     "origin.views.project.prj_views.LeaveProjectView": self_only(
