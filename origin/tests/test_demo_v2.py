@@ -14,6 +14,7 @@ What v2 promises, and why each is pinned:
     so a v2 workspace must disappear the same way.
 """
 
+import re
 from datetime import date
 
 from django.contrib.auth import get_user_model
@@ -25,6 +26,7 @@ from origin.models.project.prj_models import ProjectMaster
 from origin.models.task.task_models import TaskMaster
 from origin.services import demo_company, demo_launch_plan, demo_seeder, demo_v2
 from origin.services.demo_seeder import create_demo_environment, delete_demo_environment
+from origin.tests.test_demo_v1_golden import canonical_dump
 
 User = get_user_model()
 
@@ -64,6 +66,24 @@ class DemoV2ContentTests(TestCase):
         after = [spec.get("tags_json") for b in en.PROJECT_BLUEPRINTS for spec in b["tasks"]]
         self.assertEqual(before, after)
         self.assertEqual(en.PROJECT_BLUEPRINTS[1]["name"], "Q2 Roadmap")
+
+    def test_the_visitor_never_reads_the_old_name_of_the_ai(self):
+        # v1 still says "Spotlight" (frozen); v2 rewords it (MIP-4359). A new sentence in the
+        # story that names it needs its phrase in `AI_NAME_WORDING`.
+        for lang, title in (
+            ("en", "How to get the most out of quick ask (Cmd-K)"),
+            ("ja", "クイック質問 (Cmd-K) を使いこなすコツ"),
+        ):
+            adapted = demo_v2.adapt_content(demo_seeder._content(lang))
+            self.assertEqual(adapted.NOTE_TITLES["spotlight_tips"], title)
+            strings: list[str] = []
+            for value in vars(adapted).values():
+                demo_v2._map_strings(value, lambda s: strings.append(s) or s)
+            # Keys such as "spotlight_tips" are code names, not words a visitor reads.
+            left = [
+                s for s in strings if "spotlight" in s.lower() and not re.fullmatch(r"[a-z_]+", s)
+            ]
+            self.assertEqual(left, [], lang)
 
     def test_quarters_move_with_the_date_and_keep_their_distance(self):
         # Q2 (the story's "now") becomes the current quarter; Q3 the next.
@@ -105,6 +125,10 @@ class DemoV2SeedingTests(TestCase):
         cls.en_team = create_demo_environment(cls.en_user, short="v2en", lang="en", version="v2")
         cls.ja_user = _user("v2_ja")
         cls.ja_team = create_demo_environment(cls.ja_user, short="v2ja", lang="ja", version="v2")
+
+    def test_nothing_seeded_for_a_visitor_says_spotlight(self):
+        for team in (self.en_team, self.ja_team):
+            self.assertNotIn("Spotlight", canonical_dump(team["team_id"]))
 
     def test_the_team_has_a_human_name_not_a_slug(self):
         pool = demo_v2.TEAM_NAMES["en"]

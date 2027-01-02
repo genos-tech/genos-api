@@ -139,6 +139,42 @@ def requarter(text: str, shift: int) -> str:
     return _QUARTER.sub(lambda m: f"Q{(int(m.group(1)) - 1 + shift) % 4 + 1}", text)
 
 
+# The AI search was called "Spotlight" when the story was written; the app now calls it Genos and
+# quick ask (MIP-4359). v1 keeps the old words (frozen, the eval corpus), so v2 rewords them here.
+# Phrase by phrase, so each sentence still reads well; `test_demo_v2` fails on one that is missed.
+AI_NAME_WORDING = (
+    # en
+    ("the spotlight Cmd-K we're already shipping", "the Cmd-K quick ask we're already shipping"),
+    ("Spotlight Cmd-K is reachable", "Cmd-K quick ask is reachable"),
+    ("to open Spotlight — the AI assistant", "to open Genos quick ask — the AI assistant"),
+    ("Try Spotlight with these prompts", "Try quick ask with these prompts"),
+    ("most out of Spotlight (Cmd-K)", "most out of quick ask (Cmd-K)"),
+    ("Spotlight is the AI search", "Genos quick ask is the AI search"),
+    ("Spotlight only knows what's in here", "Genos only knows what's in here"),
+    ("open Spotlight.", "open quick ask."),
+    ("the Spotlight agent reads via", "Genos reads via"),
+    ("Spotlight tip:", "Quick ask tip:"),
+    # ja
+    ("もう出してる Spotlight の Cmd-K と", "もう出してるクイック質問（Cmd-K）と"),
+    ("Spotlight の Cmd-K は普通に使える", "クイック質問（Cmd-K）は普通に使える"),
+    ("Spotlight を開いてみてください", "Genos のクイック質問を開いてみてください"),
+    ("こんな質問で Spotlight を試して", "こんな質問でクイック質問を試して"),
+    ("Spotlight (Cmd-K) を使いこなすコツ", "クイック質問 (Cmd-K) を使いこなすコツ"),
+    ("Spotlight は、AI による検索", "Genos のクイック質問は、AI による検索"),
+    ("Spotlight が知っているのは", "Genos が知っているのは"),
+    ("Spotlight を開きます", "クイック質問を開きます"),
+    ("Spotlight のエージェントが", "Genos が"),
+    ("Spotlight のコツ:", "クイック質問のコツ:"),
+)
+
+
+def reword_ai_name(text: str) -> str:
+    for old, new in AI_NAME_WORDING:
+        if old in text:
+            text = text.replace(old, new)
+    return text
+
+
 def _map_strings(value: Any, fn) -> Any:
     if isinstance(value, str):
         return fn(value)
@@ -155,8 +191,8 @@ def adapt_content(content, today: date | None = None) -> SimpleNamespace:
     """A v2 view of a per-language content module.
 
     Same constants, same shapes (so every seeding function takes it as it takes
-    the module); only text moves with the calendar, and each task gets its tags
-    and effort. The module itself is never mutated: it is shared with v1 and with
+    the module); only text moves with the calendar and with what the app is
+    called today, and each task gets its tags and effort. The module itself is never mutated: it is shared with v1 and with
     the eval fixture for the life of the process.
     """
     today = today or date.today()
@@ -167,7 +203,7 @@ def adapt_content(content, today: date | None = None) -> SimpleNamespace:
         if not name.isupper():
             continue
         value = copy.deepcopy(getattr(content, name))
-        adapted[name] = _map_strings(value, lambda s: requarter(s, shift))
+        adapted[name] = _map_strings(value, lambda s: reword_ai_name(requarter(s, shift)))
 
     for blueprint in adapted["PROJECT_BLUEPRINTS"]:
         tags = blueprint["tags"]
