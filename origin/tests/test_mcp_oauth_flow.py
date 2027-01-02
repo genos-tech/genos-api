@@ -375,6 +375,21 @@ class TestTheConnectionIsAskedEveryTime(FlowBase):
         self.connection().revoke()
         self.assertEqual(self.mcp(token).status_code, 401)
 
+    def test_an_ended_or_unknown_token_is_answered_in_a_sentence(self):
+        """MIP-4305: a client shows this message to the person."""
+        token = self.tokens()["access_token"]
+        self.connection().revoke()
+        # "not-a-token" stands for a token whose record is gone, as after a revocation.
+        for presented, said in (
+            (token, "Invalid or expired access token."),
+            ("not-a-token", "This connection has ended. Connect the app again."),
+        ):
+            with self.subTest(said=said):
+                res = self.mcp(presented)
+                self.assertEqual(res.status_code, 401)
+                self.assertEqual(res.json()["error"]["message"], said)
+                self.assertIn('error="invalid_token"', res["WWW-Authenticate"])
+
     def test_disconnecting_in_settings_ends_it_and_the_refresh_token_too(self):
         tokens = self.tokens()
         member = APIClient()

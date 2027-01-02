@@ -111,6 +111,9 @@ def _limit_category(refusal: Any) -> str:
     return "limit"
 
 
+CONNECTION_ENDED = "This connection has ended. Connect the app again."
+
+
 class McpView(PublicApiView):
     """MCP over Streamable HTTP, stateless.
 
@@ -245,7 +248,8 @@ class McpView(PublicApiView):
         # The authenticator's own words, as before: the API-key one says "Invalid or
         # revoked API key." for an unknown, a revoked and an expired key alike, and an
         # OAuth authenticator will say its own. Only the shape of the body is new.
-        message = str(exc.detail)
+        # A JWT error's `detail` is a dict, and a client shows this text to the person (MIP-4305).
+        message = str(exc.detail) if isinstance(exc.detail, str) else CONNECTION_ENDED
         error = JsonRpcError(protocol.INVALID_REQUEST, message, http_status=401)
         response = Response(error.as_response(request_id), status=401)
         challenge = self.challenge(failed=isinstance(exc, exceptions.AuthenticationFailed))
