@@ -1897,7 +1897,7 @@
       "silenced_by": [],
       "words": {
         "message": {
-          "title": "Your AI answer is ready • Spotlight",
+          "title": "Your AI answer is ready • Genos",
           "text": "What is late?",
           "opens": "the answer"
         },
@@ -1921,7 +1921,7 @@
       "silenced_by": [],
       "words": {
         "message": {
-          "title": "Your AI answer didn't finish • Spotlight",
+          "title": "Your AI answer didn't finish • Genos",
           "text": "What is late?",
           "opens": "the answer"
         },

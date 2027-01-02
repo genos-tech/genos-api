@@ -78,7 +78,7 @@ _COPY: dict[str, dict] = {
             "Chat: talk with your team, and turn a thread into a task.",
             "Tasks: projects, milestones and boards. Each task has its own notes and discussion.",
             "Notes: private notes for yourself, and folders you share with your team.",
-            "Spotlight: the AI assistant. Press Cmd-K (Ctrl-K on Windows) and ask about "
+            "Genos: the AI assistant. Press Cmd-K (Ctrl-K on Windows) and ask about "
             "anything you can see.",
             "A company with many departments: once you have a team, open “Organising a large "
             "workspace: one team, many departments” in your Genos Guide folder.",
@@ -126,7 +126,7 @@ _COPY: dict[str, dict] = {
             "チャット：チームと会話し、スレッドをそのままタスクにできます。",
             "タスク：プロジェクト、マイルストーン、ボードで管理。各タスクに専用のノートとやり取りが付きます。",
             "ノート：自分だけのノートと、チームで共有するフォルダ。",
-            "Spotlight：AI アシスタント。Cmd-K（Windows は Ctrl-K）で開き、見える範囲のことを質問できます。",
+            "Genos：AI アシスタント。Cmd-K（Windows は Ctrl-K）で開き、見える範囲のことを質問できます。",
             "たくさんの部署がある会社：チームを作ったら、Genos ガイドフォルダの「大きなワークスペースの整え方: 1 つのチームに多くの部署」を開いてください。",
         ],
         "graph": (
@@ -173,7 +173,7 @@ _COPY: dict[str, dict] = {
             "Chat: habla con tu equipo y convierte un hilo en una tarea.",
             "Tareas: proyectos, hitos y tableros. Cada tarea tiene sus propias notas y conversación.",
             "Notas: notas privadas para ti y carpetas que compartes con tu equipo.",
-            "Spotlight: el asistente de IA. Pulsa Cmd-K (Ctrl-K en Windows) y pregunta sobre "
+            "Genos: el asistente de IA. Pulsa Cmd-K (Ctrl-K en Windows) y pregunta sobre "
             "todo lo que puedes ver.",
             "Una empresa con muchos departamentos: cuando tengas un equipo, abre «Organising a large workspace: one team, many departments» en la carpeta Genos Guide.",
         ],
@@ -221,7 +221,7 @@ _COPY: dict[str, dict] = {
             "Chat : discutez avec votre équipe et transformez un fil en tâche.",
             "Tâches : projets, jalons et tableaux. Chaque tâche a ses propres notes et sa discussion.",
             "Notes : des notes privées pour vous et des dossiers partagés avec votre équipe.",
-            "Spotlight : l'assistant IA. Appuyez sur Cmd-K (Ctrl-K sous Windows) et posez vos "
+            "Genos : l'assistant IA. Appuyez sur Cmd-K (Ctrl-K sous Windows) et posez vos "
             "questions sur tout ce que vous pouvez voir.",
             "Une entreprise avec plusieurs départements : une fois votre équipe créée, ouvrez « Organising a large workspace: one team, many departments » dans le dossier Genos Guide.",
         ],
@@ -273,7 +273,7 @@ _COPY: dict[str, dict] = {
             "चैट: टीम से बात करें और किसी थ्रेड को टास्क में बदलें।",
             "टास्क: प्रोजेक्ट, माइलस्टोन और बोर्ड। हर टास्क के अपने नोट्स और चर्चा होती है।",
             "नोट्स: आपके निजी नोट्स और टीम के साथ साझा फ़ोल्डर।",
-            "Spotlight: AI असिस्टेंट। Cmd-K (Windows पर Ctrl-K) दबाएँ और जो कुछ आप देख सकते हैं, "
+            "Genos: AI असिस्टेंट। Cmd-K (Windows पर Ctrl-K) दबाएँ और जो कुछ आप देख सकते हैं, "
             "उसके बारे में पूछें।",
             "कई विभागों वाली कंपनी: टीम बनने के बाद Genos Guide फ़ोल्डर में “Organising a large workspace: one team, many departments” खोलें।",
         ],
@@ -319,7 +319,7 @@ _COPY: dict[str, dict] = {
             "聊天：与团队交流，并可把一个话题串直接转成任务。",
             "任务：项目、里程碑和看板。每个任务都有自己的笔记和讨论。",
             "笔记：只属于你的私人笔记，以及与团队共享的文件夹。",
-            "Spotlight：AI 助手。按 Cmd-K（Windows 为 Ctrl-K），即可询问你能看到的任何内容。",
+            "Genos：AI 助手。按 Cmd-K（Windows 为 Ctrl-K），即可询问你能看到的任何内容。",
             "有多个部门的公司：创建团队后，请在 Genos Guide 文件夹中打开《Organising a large workspace: one team, many departments》。",
         ],
         "graph": ("任务图：在里程碑上打开它，查看工作何时完成、谁负责什么，以及现在该开始什么。"),
@@ -361,7 +361,7 @@ _COPY: dict[str, dict] = {
             "الدردشة: تحدّث مع فريقك وحوّل أي محادثة إلى مهمة.",
             "المهام: مشاريع ومراحل ولوحات. لكل مهمة ملاحظاتها ونقاشها.",
             "الملاحظات: ملاحظات خاصة بك ومجلدات تشاركها مع فريقك.",
-            "Spotlight: مساعد الذكاء الاصطناعي. اضغط Cmd-K (أو Ctrl-K على Windows) واسأل عن "
+            "Genos: مساعد الذكاء الاصطناعي. اضغط Cmd-K (أو Ctrl-K على Windows) واسأل عن "
             "أي شيء يمكنك رؤيته.",
             "شركة بها أقسام كثيرة: بعد إنشاء فريقك، افتح «Organising a large workspace: one team, many departments» في مجلد Genos Guide.",
         ],
