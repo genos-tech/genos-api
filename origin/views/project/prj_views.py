@@ -26,6 +26,7 @@ from origin.services.hidden_scope import (
 )
 from origin.services.member_removal import count_open_work, withdraw_requests_on_project_exit
 from origin.services.member_roles import (
+    GUEST,
     OWNER,
     VIEWER,
     can_manage,
@@ -442,6 +443,7 @@ class ProjectMasterView(AuthenticatedAPIView):
 
             caller_id = request.user.id
             project_members = []
+            guest_ids = []
             for attendee in raw_project_members:
                 # `ProjectMembers` has no `is_deleted` column (removal is a
                 # hard delete), but leaving/being removed from the TEAM
@@ -450,6 +452,10 @@ class ProjectMasterView(AuthenticatedAPIView):
                 # membership here so a stale row from another removal path
                 # can't outlive the team relationship it depends on.
                 if not is_team_member(attendee["team__team_id"], attendee["attendee__id"]):
+                    # A guest never has a team row, and is in the project all the same
+                    # (MIP-4315): named beside the roster, which stays the team's people.
+                    if attendee["member_role"] == GUEST:
+                        guest_ids.append(attendee["attendee__id"])
                     continue
                 is_self = str(attendee["attendee__id"]) == str(caller_id)
                 location_shared = attendee["attendee__location_shared"]
@@ -520,6 +526,7 @@ class ProjectMasterView(AuthenticatedAPIView):
                 "workingDays": project_data["working_days"],
                 "tsCreatedAt": project_data["ts_created_at"],
                 "projectMembers": project_members,
+                "projectGuestIds": guest_ids,
                 "projectLabels": project_labels,
             }
 
