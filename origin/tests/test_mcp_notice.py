@@ -410,6 +410,39 @@ class TheNewSwitchFollowsAnOptOutTests(NoticeBase):
         ).EARLIER_KEYS
 
 
+class TheTaskDeleteSwitchFollowsAnOptOutTests(NoticeBase):
+    """0366 (MIP-4324): a member who switched every AI-app notice off starts "task deleted" off."""
+
+    def carry(self, **category_settings):
+        import importlib  # noqa: PLC0415
+
+        from django.apps import apps  # noqa: PLC0415
+
+        module = importlib.import_module("origin.migrations.0366_ai_app_task_deleted_carry")
+        self.assertEqual(
+            set(module.EARLIER_KEYS) | set(module.LATER_KEYS) | {module.NEW_KEY},
+            set(switches.KEYS),
+            "the table and the migration agree",
+        )
+        off = dict.fromkeys(module.EARLIER_KEYS, False)
+        pref, _ = NotificationPreference.objects.update_or_create(
+            user=self.user, defaults={"category_settings": {**off, **category_settings}}
+        )
+        module.carry_the_opt_out(apps, None)
+        pref.refresh_from_db()
+        return pref.category_settings
+
+    def test_everything_switched_off_starts_the_new_switch_off(self):
+        self.assertIs(self.carry()["ai_app_task_deleted"], False)
+
+    def test_one_switch_left_on_keeps_the_default(self):
+        self.assertNotIn("ai_app_task_deleted", self.carry(ai_app_todo_created=True))
+        self.assertNotIn("ai_app_task_deleted", self.carry(ai_app_note_sharing=True))
+
+    def test_a_stored_value_for_the_new_switch_is_never_touched(self):
+        self.assertIs(self.carry(ai_app_task_deleted=True)["ai_app_task_deleted"], True)
+
+
 class NoteEditTests(NoticeBase):
     """ "Note edited" (MIP-1452): new, and off until the member turns it on."""
 
