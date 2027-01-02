@@ -174,6 +174,7 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=N
     mention of someone without access is noise that 403s on open. A team
     note notifies everyone mentioned — that is how they learn it exists.
     Returns rows created."""
+    from origin.services.note_comment_notify import chat_note_routing  # noqa: PLC0415
     from origin.views.utils.mention_membership import (  # noqa: PLC0415
         is_team_folder,
         reachable_mentions,
@@ -200,6 +201,8 @@ def notify_note_mentions(note, *, note_type: int, actor_id: str, previous_body=N
                 meta["taskId"] = int(note.task_id)
             if note.project_id:
                 meta["projectId"] = int(note.project_id)
+        elif note_type == 3:
+            meta.update(chat_note_routing(note))
         created = _file(
             team_id=note.team_id,
             actor_id=actor_id,
