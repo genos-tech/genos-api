@@ -104,9 +104,53 @@ TOOK_NOTE = (
 _AFTER_OPTION = r"(?:$|\s*[.:,;。、：，；(（—–]|\s+-\s|\s+because\b)"
 
 
+# Where a recommendation's first clause ends. A comma does not: "Yes, merge only the first" is one
+# clause. Nor does a dot or colon between digits ("1.5").
+_CLAUSE_END = re.compile(r"[.:](?!\d)|[;。：；(（—–]|\s+-\s")
+# After that clause, words that take it back or ask for more than the option says.
+_HEDGE = re.compile(
+    r"(?i)[\s.,]*(?:(?:but|only|if|with|after|once|when|unless|and|or|then|later|except|provided"
+    r"|however|never|not (?:yet|now)|no(?=\s*(?:[.:,;]|$)))\b|でも|ただし|ただ、|しかし|\()"
+)
+# A "Yes" that changes something, so a bare "Yes" does not mean it.
+_CHANGED_YES = re.compile(r"yes\W+but\b|.*\bwith (?:my )?(?:changes|edits)\b")
+_BRACKET_LABEL = r"^\(\s*(\w{1,3})\s*\)"
+
+
+def _named_by_first_clause(options: list[str], recommendation: str) -> str | None:
+    """The one option that the recommendation's first words begin: "Yes: ..." for "Yes, merge it",
+    "A. ..." for "A: ...", "Accept it: ..." for "Yes, accept it and close"."""
+    # "(a): ..." names the option labelled "(a)"; "(a) and (b)" names none.
+    text = re.sub(_BRACKET_LABEL + r"(?=\s*(?:[.:,;。：，、]|$))", r"\1:", recommendation)
+    head, *rest = _CLAUSE_END.split(text, maxsplit=1)
+    head = head.strip().casefold()
+    if not head or (rest and _HEDGE.match(rest[0])):
+        return None
+    # A single letter or number is a label: only an option labelled with it counts, not "A new ...".
+    label = re.fullmatch(r"[a-z]|\d{1,2}", head)
+    if label:
+        tail = r"\s*[:.)](?!\d)"
+    elif head == "no":
+        # "No" alone means an option that says no, not "No limit".
+        tail = r"\s*(?:$|[.:,;。：，、；(（—–])"
+    else:
+        tail = r"(?!\w|[.,]\d)"
+    begins = re.compile(re.escape(head) + tail)
+    found = []
+    for option in options:
+        words = re.sub(_BRACKET_LABEL, r"\1:", option.strip()).casefold()
+        if head == "yes" and _CHANGED_YES.match(words):
+            continue
+        # Also past the option's own "Yes, ", never past a "No, ", which would turn it around.
+        if begins.match(words) or begins.match(re.sub(r"^yes\s*[,:]\s*", "", words)):
+            found.append(option)
+    return found[0] if len(found) == 1 else None
+
+
 def recommended_option(options: list[str], recommendation: str) -> str | None:
-    """The option a recommendation names at its start: by its words ("March: ...") or its number
-    ("Option 2 ..."). None when it is not certain, so nothing is claimed about the person."""
+    """The option a recommendation names at its start: by its words ("March: ..."), its number
+    ("Option 2 ...") or, for one option alone, its first words ("Yes: ..."). None when it is not
+    certain, so nothing is claimed about the person."""
     text = (recommendation or "").strip()
     numbered = re.match(r"(?i)option\s*(\d)(?!\d)", text)
     if numbered:
@@ -116,7 +160,7 @@ def recommended_option(options: list[str], recommendation: str) -> str | None:
         words = option.strip().rstrip(".。")
         if words and re.match(re.escape(words) + _AFTER_OPTION, text, re.IGNORECASE):
             return option
-    return None
+    return _named_by_first_clause(options, text)
 
 
 def took_recommendation(q: TaskQuestion) -> bool:
