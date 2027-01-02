@@ -86,7 +86,8 @@ class TestTheSurfaceLists(McpBase):
         # (MIP-4215).
         # 59 + reply_to_note_comment and reply_to_task_body_comment: a comment in a note or a
         # task description can ask the reader's AI app, which answers in that thread (MIP-4343).
-        self.assertLessEqual(len(surfaces.CORE_TOOLS), 59)
+        # 60 + finish_ask, listed only while AI_APP_ASKS is on (MIP-4344).
+        self.assertLessEqual(len(surfaces.CORE_TOOLS), 60)
 
     def test_the_note_folder_tools_are_on_core_and_still_in_the_notes_domain(self):
         # MIP-3354: `create_note` with `note_type: team` needs a `folder_id` that only
@@ -162,6 +163,7 @@ GATED_ON_CORE = (
     "record_question_answer",
     "create_chat_draft",
     "manage_task_repeat",
+    "finish_ask",
 )
 
 

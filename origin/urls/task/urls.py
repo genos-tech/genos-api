@@ -29,6 +29,7 @@ from origin.views.task.task_activity_views import (
     TaskVelocityView,
 )
 from origin.views.task.task_ai_ask_views import (
+    ChatAiAsksView,
     CommentAiAsksView,
     TaskAiAskActView,
     TaskAiAsksView,
@@ -182,6 +183,11 @@ urlpatterns = [
         "api/v2/task/asks/comment/",
         CommentAiAsksView.as_view(http_method_names=["get", "post", "options"]),
         name="comment_ai_asks",
+    ),
+    path(
+        "api/v2/task/asks/chat/",
+        ChatAiAsksView.as_view(http_method_names=["get", "post", "options"]),
+        name="chat_ai_asks",
     ),
     path(
         "api/v2/task/agentPresence/",

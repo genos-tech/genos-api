@@ -1117,6 +1117,7 @@ class TestTheCatalogContract(McpBase):
             "thread_id": "get_note",  # a note's comment threads (MIP-1100)
             "block_id": "get_note",  # a note's blocks, with `include_blocks` (MIP-1646)
             "chat_id": "list_my_chats",
+            "ask_id": "get_chat_thread",  # `your_user_asks` (MIP-4344)
         }
         published = {t.name for t in tools.CATALOG}
         undrivable = []
@@ -1756,7 +1757,8 @@ class TestTheNewWrites(McpBase):
         # With the parity flag on, so the flag-gated write (MIP-1563) is a published one too, and with
         # HTML_NOTES on, so the setting-gated write `save_html_note` (MIP-2214) is one, and likewise
         # CHAT_DRAFTS_ENABLED for `create_chat_draft` (MIP-3520) and HTML_NOTE_UPLOAD for
-        # `upload_html_note` (MIP-3440) and TASK_REPEATS_ENABLED for `manage_task_repeat` (MIP-4107).
+        # `upload_html_note` (MIP-3440) and TASK_REPEATS_ENABLED for `manage_task_repeat` (MIP-4107),
+        # and AI_APP_ASKS for `finish_ask` (MIP-4344).
         with (
             patch.dict(settings.SEARCH_ENGINE, {"AGENT_PARITY_TOOLS": True}),
             override_settings(
@@ -1765,6 +1767,7 @@ class TestTheNewWrites(McpBase):
                 AGENT_QUESTIONS=True,
                 CHAT_DRAFTS_ENABLED=True,
                 TASK_REPEATS_ENABLED=True,
+                AI_APP_ASKS=True,
             ),
         ):
             for tool in tools.CATALOG:

@@ -122,6 +122,9 @@ CORE_TOOLS: tuple[str, ...] = (
     # MIP-3520: exists only while `CHAT_DRAFTS_ENABLED` is on (`McpTool.setting`). The one chat
     # write; apps on `core` find a chat by search, unread, mentions or a pasted link.
     "create_chat_draft",
+    # MIP-4344: exists only while `AI_APP_ASKS` is on (`McpTool.setting`). `your_user_asks` of a
+    # chat names it.
+    "finish_ask",
     # MIP-4107: exists only while `TASK_REPEATS_ENABLED` is on (`McpTool.setting`). A client that
     # reads `repeat` on `get_task` here must be able to change it.
     "manage_task_repeat",
@@ -243,6 +246,7 @@ DOMAIN_TOOLS: dict[str, tuple[str, ...]] = {
         "delete_calendar_event",
         "list_my_chats",
         "get_chat_thread",
+        "finish_ask",  # marks the member's own chat ask Done
         "list_my_mentions",
         "list_channel_members",
         # MIP-3520: exists only while `CHAT_DRAFTS_ENABLED` is on.

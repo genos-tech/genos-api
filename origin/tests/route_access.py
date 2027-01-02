@@ -1077,6 +1077,8 @@ REGISTRY = {
     "origin.views.task.task_ai_ask_views.TaskAiAskActView": checked("can_access_task"),
     # A note the caller may read, or a task they can open (MIP-4343).
     "origin.views.task.task_ai_ask_views.CommentAiAsksView": checked("_target"),
+    # The caller's own asks in a chat they are in (MIP-4344).
+    "origin.views.task.task_ai_ask_views.ChatAiAsksView": checked("_chat"),
     "origin.views.task.task_questions_views.OpenTaskQuestionsView": self_only(
         "only the caller's own open questions (decider = request.user)"
     ),

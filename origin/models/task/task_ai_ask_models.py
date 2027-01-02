@@ -8,6 +8,9 @@ or a key's write.
 `surface` says where the comment is. Empty: a task comment (`task` and `comment_id`). Otherwise the
 comment lives in a collaborative document and is named by `thread_ref` and `comment_ref`: a note
 comment (`note_type`, `note_id`) or a comment on a task's description (`task`).
+
+`chat` (MIP-4344): a chat message, named by `thread_ref` (the channel) and `comment_ref` (the
+message). It keeps no copy of the words (`text` is empty): they are read from the message.
 """
 
 from __future__ import annotations
@@ -54,6 +57,8 @@ class TaskAiAsk(models.Model):
     done_app = models.CharField(max_length=16, blank=True, default="", db_default="")
     done_comment_id = models.IntegerField(null=True, blank=True)
     done_comment_ref = models.CharField(max_length=64, blank=True, default="", db_default="")
+    # A chat ask only: what came of it, shown to the asker under their message.
+    done_text = models.CharField(max_length=500, blank=True, default="", db_default="")
     cancelled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -69,6 +74,11 @@ class TaskAiAsk(models.Model):
                 condition=Q(surface="task_body"),
                 name="unique_task_body_ai_ask",
             ),
+            models.UniqueConstraint(
+                fields=["comment_ref"],
+                condition=Q(surface="chat"),
+                name="unique_chat_ai_ask",
+            ),
         ]
         indexes = [
             models.Index(
@@ -80,5 +90,10 @@ class TaskAiAsk(models.Model):
                 fields=["note_type", "note_id"],
                 condition=Q(surface="note"),
                 name="note_ai_ask",
+            ),
+            models.Index(
+                fields=["thread_ref", "asker"],
+                condition=Q(surface="chat"),
+                name="chat_ai_ask",
             ),
         ]

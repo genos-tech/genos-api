@@ -199,7 +199,8 @@ def _open(ctx: ToolContext):
         asker_id=ctx.user_id,
         done_at__isnull=True,
         cancelled_at__isnull=True,
-    ).exclude(surface="")
+        surface__in=(SURFACE_NOTE, SURFACE_TASK_BODY),
+    )
 
 
 def _live(target: Target, asks: list[TaskAiAsk]) -> list[TaskAiAsk]:

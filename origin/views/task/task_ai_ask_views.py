@@ -19,18 +19,27 @@ is `surface` = `note` (with `note_type` 1, 2, 3 and `note_id`) or `task_body` (w
   "before"}`, `body` its blocks and `before` the blocks it had (an edit only).
 - `POST` `{..target, "deleted": [comment ids]}` after deleting comments.
 - `POST` `{..target, "ask_id", "action"}`, the asker's buttons.
+
+Chat messages (MIP-4344), `/api/v2/task/asks/chat/`, for a member of the chat and only their own
+asks:
+- `GET ?channel_id=`: `{"supported", "asks": [{"ask_id", "message_id", "state", "asked_at",
+  "seen_at", "seen_app", "done_at", "done_app", "result"}]}`.
+- `POST` `{"channel_id", "ask_id", "action"}`, the asker's buttons.
+The asks themselves are made by the message send and edit routes.
 """
 
 from __future__ import annotations
 
 import json
+import uuid
 
 from rest_framework import status
 from rest_framework.response import Response
 
 from origin.models.task.task_ai_ask_models import TaskAiAsk
-from origin.services import ai_asks, ai_surface_asks
+from origin.services import ai_asks, ai_chat_asks, ai_surface_asks
 from origin.services.archive import archived_task_response
+from origin.services.channel_scope import is_chat_member
 from origin.services.task_comment_fanout import task_team_id
 from origin.views.common.base_auth_api_view import AuthenticatedAPIView
 from origin.views.utils.request_validators import as_int
@@ -204,4 +213,65 @@ class CommentAiAsksView(AuthenticatedAPIView):
             if size > MAX_BODY_BYTES:
                 return _bad("body is too large.")
             ai_surface_asks.write(target, request.user.id, thread_ref, comment_ref, body, before)
+        return Response({"ok": True})
+
+
+def _chat(value, user_id) -> str | None:
+    """The chat's id, when `user_id` is in it."""
+    try:
+        channel_id = str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+    return channel_id if is_chat_member(channel_id, user_id) else None
+
+
+def _chat_row(a: TaskAiAsk, state: str) -> dict:
+    return {
+        "ask_id": a.pk,
+        "message_id": a.comment_ref,
+        "state": state,
+        "asked_at": a.asked_at.isoformat(),
+        "seen_at": a.seen_at.isoformat() if a.seen_at else None,
+        "seen_app": a.seen_app or None,
+        "done_at": a.done_at.isoformat() if a.done_at else None,
+        "done_app": a.done_app or None,
+        "result": a.done_text or None,
+    }
+
+
+class ChatAiAsksView(AuthenticatedAPIView):
+    def get(self, request):
+        channel_id = _chat(request.GET.get("channel_id"), request.user.id)
+        if channel_id is None:
+            return _no_document()
+        if not ai_asks.enabled():
+            return Response({"supported": False, "asks": []})
+        return Response(
+            {
+                "supported": ai_asks.plan_allows(request.user.id),
+                "asks": [
+                    _chat_row(a, state)
+                    for a, state in ai_chat_asks.own_asks(channel_id, request.user.id)
+                ],
+            }
+        )
+
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        channel_id = _chat(data.get("channel_id"), request.user.id)
+        if channel_id is None or not ai_asks.enabled() or not ai_asks.typed_by_person(request):
+            return _no_document()
+        ask_id = as_int(data.get("ask_id"))
+        if ask_id is None or data.get("action") not in ai_asks.ACTIONS:
+            return _bad("channel_id, ask_id and action (done, cancel, again) are required.")
+        ask = TaskAiAsk.objects.filter(
+            pk=ask_id,
+            surface=ai_chat_asks.SURFACE_CHAT,
+            thread_ref=channel_id,
+            asker_id=request.user.id,
+            cancelled_at__isnull=True,
+        ).first()
+        if ask is None:
+            return _no_document()
+        ai_chat_asks.act(ask, data["action"])
         return Response({"ok": True})

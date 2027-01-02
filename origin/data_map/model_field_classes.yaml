@@ -189,6 +189,7 @@ origin.TaskAiAsk:
   done_app: none
   done_comment_id: none
   done_comment_ref: none
+  done_text: content
   cancelled_at: none
 origin.ApiKey:
   id: none
