@@ -75,7 +75,7 @@ def _add_one(project, user_id: str, ctx: ToolContext) -> None:
 
 
 def _add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM, access=True)
     require_member(project, ctx)
     user_id = _user_id(args.get("user_id"))
     if not is_team_member(ctx.team_id, user_id):
@@ -99,7 +99,7 @@ def _add(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def _set_role(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER, access=True)
     require_manager(project, ctx, "change member roles")
     user_id = _user_id(args.get("user_id"))
     try:
@@ -125,7 +125,9 @@ def _set_role(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 
 def _remove(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx, needs=shared_write.MANAGER)
+    leaving = str(args.get("user_id") or "").strip().lower() == ctx.user_id.lower()
+    needs = shared_write.LEAVE if leaving else shared_write.MANAGER
+    project = load_project(args.get("project_id"), ctx, needs=needs, access=True)
     require_member(project, ctx)
     user_id = _user_id(args.get("user_id"))
     actor = CustomUser.objects.filter(id=ctx.user_id).first()
@@ -152,7 +154,7 @@ def _remove(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 def _add_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     group = group_access.load_group(args, ctx)
-    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.GROUP, access=True)
     require_member(project, ctx)
     mode = group_access.choose_mode(args, group)
     name = f"@{group.group_name}"
@@ -206,7 +208,7 @@ def _add_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
 
 def _unlink_group(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     group = group_access.load_group(args, ctx)
-    project = load_project(args.get("project_id"), ctx, needs=shared_write.OWNING_TEAM)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.GROUP, access=True)
     require_member(project, ctx)
     keep = args.get("keep_people") is not False
     try:

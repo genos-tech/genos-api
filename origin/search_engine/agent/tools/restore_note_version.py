@@ -21,6 +21,7 @@ from typing import Any
 from apis.request_id import log_failure
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.user_models import CustomUser
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.note_access import has_write_permission, load_readable_note
 from origin.search_engine.agent.tools.task_access import as_int
@@ -31,7 +32,7 @@ from origin.services.note_version_restore import RestoreRefused, restore_note_ve
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx, writing=True)
+    ref = load_readable_note(args, ctx, writing=shared_write.NOTE_EDIT)
     title = getattr(ref.note, "title", "") or "Untitled"
     version_no = as_int(args.get("version_no"), "version_no")
 

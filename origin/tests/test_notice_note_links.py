@@ -22,9 +22,7 @@ NOTES = "/workspace/notes"
 class NoteLinkTests(SimpleTestCase):
     def test_a_project_note_with_no_task(self):
         meta = {"noteId": 7, "projectId": 3}
-        self.assertEqual(
-            _note_url(meta, SURFACE_TASK_NOTE), f"{NOTES}/task/project/3/note/7"
-        )
+        self.assertEqual(_note_url(meta, SURFACE_TASK_NOTE), f"{NOTES}/task/project/3/note/7")
         self.assertEqual(
             _note_url({**meta, "taskId": 5}, SURFACE_TASK_NOTE),
             f"{NOTES}/task/project/3/task/5/note/7",

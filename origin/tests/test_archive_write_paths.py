@@ -102,7 +102,9 @@ class ArchivedRestWritesTests(BaseAPITestCase):
 
     def test_the_target_scan_finds_task_project_and_nested_items(self):
         def said(args):
-            return archived_refusal_for_args(args, str(self.user.id), team_id=str(self.team.team_id))
+            return archived_refusal_for_args(
+                args, str(self.user.id), team_id=str(self.team.team_id)
+            )
 
         self.assertEqual(said({"task_id": self.task.task_id}), ARCHIVED_MESSAGE)
         self.assertEqual(

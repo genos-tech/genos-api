@@ -11,14 +11,17 @@ from unittest import mock
 from django.test import override_settings
 from django.utils import timezone
 
+from origin.models.note.common_note_models import NotePermissionMaster
 from origin.models.note.task_note_models import TaskNoteMaster
 from origin.models.project.prj_models import ProjectMaster, ProjectMembers
 from origin.models.task.milestone_models import MilestoneFolder, MilestoneMaster
 from origin.models.task.sprint_models import Sprint
+from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.delete_project import DELETE_PROJECT
 from origin.services import html_note_limits
 from origin.services.archive import ARCHIVED_MESSAGE
+from origin.views.utils.note_role import NOTE_TYPE_TASK, ROLE_VIEWER
 
 from .test_mcp_shared_write_refusal import READ_ONLY, _settings, _Writes
 
@@ -58,7 +61,10 @@ class _Rows(_Writes):
         return (
             ("manage_milestone", {"action": "create", "project_id": pid, "title": "New"}),
             ("manage_milestone", {"action": "update", "milestone_id": mid, "title": "Renamed"}),
-            ("manage_milestone", {"action": "create_folder", "project_id": pid, "folder_name": "Two"}),
+            (
+                "manage_milestone",
+                {"action": "create_folder", "project_id": pid, "folder_name": "Two"},
+            ),
             (
                 "manage_milestone",
                 {
@@ -155,6 +161,99 @@ class ReadableSharedRowTests(_Rows):
         )
         self.assertIn("team that owns the project", words)
         self.assertNotIn(OPEN_IN_APP, words)
+
+    def test_starring_is_offered_in_the_app(self):
+        words = self.said("favorite_note", {"note_type": "task", "note_id": self.loose.note_id})
+        self.assertIn("You can star it in the Genos app", words)
+        self.assertNotIn("edit it either", words)
+
+    def test_sharing_a_note_is_the_owners(self):
+        words = self.said(
+            "manage_note_sharing",
+            {
+                "action": "share",
+                "note_type": "task",
+                "note_id": self.loose.note_id,
+                "user_id": str(self.b_editor.id),
+                "role": "viewer",
+            },
+        )
+        self.assertIn("only the note's owner can change who it is shared with", words)
+        self.assertNotIn(OPEN_IN_APP, words)
+
+    def test_who_only_views_a_note_may_still_comment_in_the_app(self):
+        NotePermissionMaster.objects.create(
+            team=self.team_a,
+            user=self.b_viewer,
+            note_id=self.loose.note_id,
+            note_type=NOTE_TYPE_TASK,
+            role_id=ROLE_VIEWER,
+        )
+        words = self.said(
+            "comment_on_note",
+            {"note_type": "task", "note_id": self.loose.note_id, "anchor_text": "a", "text": "Hi"},
+        )
+        self.assertIn(OPEN_IN_APP, words)
+        words = self.said(
+            "update_note", {"note_type": "task", "note_id": self.loose.note_id, "title": "X"}
+        )
+        self.assertIn("does not let you edit it either", words)
+
+    def test_leaving_is_not_kept_for_an_editor(self):
+        words = self.said(
+            "manage_project_members",
+            {
+                "action": "remove",
+                "project_id": self.project.project_id,
+                "user_id": str(self.b_viewer.id),
+            },
+        )
+        self.assertIn(OPEN_IN_APP, words)
+
+    def test_an_archive_is_not_the_reason_members_cannot_be_changed_here(self):
+        ProjectMaster.objects.filter(project_id=self.project.project_id).update(
+            archived_at=timezone.now()
+        )
+        words = self.said(
+            "manage_project_members",
+            {
+                "action": "set_role",
+                "project_id": self.project.project_id,
+                "user_id": str(self.a_owner.id),
+                "role": "viewer",
+            },
+        )
+        self.assertIn("belongs to another team", words)
+        self.assertNotIn("archived", words)
+
+    def test_a_task_note_on_a_task_the_caller_cannot_read_says_nothing_about_it(self):
+        own = ProjectMaster.objects.create(
+            team=self.team_b, project_name="Own work", owner=self.b_viewer
+        )
+        ProjectMembers.objects.create(team=self.team_b, project=own, attendee=self.b_viewer)
+        hidden = ProjectMaster.objects.create(
+            team=self.team_a, project_name="Elsewhere", owner=self.a_owner, is_private=True
+        )
+        task = TaskMaster.objects.create(
+            team=self.team_a, project=hidden, title="Quiet", reporter=self.a_owner
+        )
+
+        def attached(task_id):
+            return self.said(
+                "create_note",
+                {
+                    "note_type": "task",
+                    "project_id": own.project_id,
+                    "task_id": task_id,
+                    "title": "N",
+                },
+            )
+
+        self.assertEqual(
+            attached(task.task_id).replace(str(task.task_id), "#"),
+            attached(NOBODY).replace(str(NOBODY), "#"),
+        )
+        self.assertFalse(TaskNoteMaster.objects.filter(project=own).exists())
 
     def test_deleting_the_project_says_who_can(self):
         """`delete_project` is the in-app assistant's only."""

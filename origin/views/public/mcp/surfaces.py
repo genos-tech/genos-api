@@ -27,7 +27,7 @@ FULL = "full"
 CORE = "core"
 
 # The words a tool text carries beside a tool `core` does not have (MIP-4306).
-ELSEWHERE = "full endpoint"
+ELSEWHERE = "not on `core`"
 _SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(\s+)")
 
 # The core: what the genos-workflow skill calls, plus the tools with the most real use in the
@@ -306,7 +306,7 @@ def publishes(surface: str | None, name: str) -> bool:
 
 
 def say_where(text: str, names: re.Pattern) -> str:
-    """`text`, a `core` tool's, with each sentence that names a tool only the full endpoint has
+    """`text`, a `core` tool's, with each sentence that names a tool `core` does not have
     (`names`) saying so: a client of `core` is not offered that tool (MIP-4306). Done to the
     published text, so the texts the in-app agent shares stay what they are."""
     parts = _SENTENCE_BREAK.split(text)
@@ -316,5 +316,5 @@ def say_where(text: str, names: re.Pattern) -> str:
             continue
         end = parts[i][-1] if parts[i][-1] in ".!?" else ""
         said = ", ".join(f"`{name}`" for name in named)
-        parts[i] = f"{parts[i].removesuffix(end)} ({ELSEWHERE} only: {said}){end}"
+        parts[i] = f"{parts[i].removesuffix(end)} ({ELSEWHERE}: {said}){end}"
     return "".join(parts)

@@ -19,10 +19,10 @@ from typing import Any
 from urllib.parse import urlparse
 
 from django.conf import settings
-from rest_framework import exceptions
+from rest_framework import authentication, exceptions
 from rest_framework.response import Response
 
-from origin.models.common.api_key_models import SCOPE_READ
+from origin.models.common.api_key_models import KEY_PREFIX, SCOPE_READ
 from origin.search_engine.agent.tools.base import ToolContext
 from origin.search_engine.llm import spend as llm_spend
 from origin.search_engine.llm.choice import (
@@ -112,6 +112,7 @@ def _limit_category(refusal: Any) -> str:
 
 
 CONNECTION_ENDED = "This connection has ended. Connect the app again."
+API_KEY_AS_BEARER = "Send an API key as `Authorization: ApiKey <key>`, not as a Bearer token."
 
 
 class McpView(PublicApiView):
@@ -249,7 +250,7 @@ class McpView(PublicApiView):
         # revoked API key." for an unknown, a revoked and an expired key alike, and an
         # OAuth authenticator will say its own. Only the shape of the body is new.
         # A JWT error's `detail` is a dict, and a client shows this text to the person (MIP-4305).
-        message = str(exc.detail) if isinstance(exc.detail, str) else CONNECTION_ENDED
+        message = str(exc.detail) if isinstance(exc.detail, str) else self._ended_words()
         error = JsonRpcError(protocol.INVALID_REQUEST, message, http_status=401)
         response = Response(error.as_response(request_id), status=401)
         challenge = self.challenge(failed=isinstance(exc, exceptions.AuthenticationFailed))
@@ -257,6 +258,13 @@ class McpView(PublicApiView):
             challenge or self.get_authenticate_header(self.request) or "Bearer"
         )
         return response
+
+    def _ended_words(self) -> str:
+        """For a Bearer value no authenticator knows."""
+        presented = authentication.get_authorization_header(self.request).split()
+        if len(presented) == 2 and presented[1].startswith(KEY_PREFIX.encode()):
+            return API_KEY_AS_BEARER
+        return CONNECTION_ENDED
 
     def _has_prompts(self) -> bool:
         return surfaces.publishes(self.surface, "get_my_briefing")

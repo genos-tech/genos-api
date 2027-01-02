@@ -11,10 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from origin.models.project.prj_models import ProjectMaster
 from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.models.project.prj_models import ProjectMaster
 from origin.search_engine.agent.acl import may_read_note
 from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
@@ -25,8 +25,11 @@ from origin.views.utils.note_role import (
     NOTE_TYPE_PERSONAL,
     NOTE_TYPE_TASK,
     ROLE_EDITOR,
+    ROLE_OWNER,
     get_effective_role,
+    get_explicit_role,
 )
+from origin.views.utils.request_validators import as_uuid
 from origin.views.utils.scope_guards import shared_task_notes_q
 
 _MODELS = {"personal": PersonalNoteMaster, "task": TaskNoteMaster, "chat": ChatNoteMaster}
@@ -52,13 +55,20 @@ def note_not_found(note_id: int, *, exists: bool = False) -> ToolError:
 
 def _shared_task_note(family: str, note_id: int, ctx: ToolContext) -> bool:
     """A task note of a project shared with the team, as the team's Notes list shows it."""
-    if family != "task":
+    if family != "task" or as_uuid(ctx.team_id) is None:
         return False
     shared = shared_task_notes_q(ctx.user_id, ctx.team_id)
     return shared is not None and TaskNoteMaster.objects.filter(shared, note_id=note_id).exists()
 
 
-def other_team_note(family: str, note: Any, ctx: ToolContext, *, exists: bool = True) -> ToolError:
+def other_team_note(
+    family: str,
+    note: Any,
+    ctx: ToolContext,
+    *,
+    need: str = shared_write.NOTE_EDIT,
+    exists: bool = True,
+) -> ToolError:
     """What a write raises for a note of another team (MIP-4317). A person who can read it here
     (a task note of a shared project) hears why; anyone else hears what a missing note says.
     `exists`: that answer's class, as in `note_not_found`."""
@@ -70,28 +80,37 @@ def other_team_note(family: str, note: Any, ctx: ToolContext, *, exists: bool = 
     ):
         project = ProjectMaster.objects.filter(project_id=note.project_id, is_deleted=False).first()
         if project is not None:
-            may_edit = has_write_permission(
-                owner_id=note.owner_id,
-                note_id=note.note_id,
-                note_type_code=_CODES[family],
-                ctx=ctx,
+            if need == shared_write.NOTE_EDIT:
+                app_lets = has_write_permission(
+                    owner_id=note.owner_id,
+                    note_id=note.note_id,
+                    note_type_code=_CODES[family],
+                    ctx=ctx,
+                )
+            elif need == shared_write.NOTE_SHARE:
+                role = get_explicit_role(ctx.user_id, _CODES[family], note.note_id)
+                app_lets = role == ROLE_OWNER
+            else:
+                app_lets = True
+            words = shared_write.note_words(
+                note.note_id, project, ctx, need=need, app_lets=app_lets
             )
-            words = shared_write.note_words(note.note_id, project, ctx, may_edit=may_edit)
             return ToolError(words)
     return note_not_found(note.note_id, exists=exists)
 
 
 def load_readable_note(
-    args: dict[str, Any], ctx: ToolContext, *, reading: bool = False, writing: bool = False
+    args: dict[str, Any], ctx: ToolContext, *, reading: bool = False, writing: str = ""
 ) -> NoteRef:
     """`reading`: for a tool that changes nothing, which also opens a shared project's task note.
-    `writing`: for a tool that changes the note, which says why such a note cannot be changed."""
+    `writing`: for a tool that writes, what that write asks in the app (`shared_write.NOTE_*`):
+    it then says why such a note cannot be changed."""
     note_type = normalize_note_type(args.get("note_type"))
     family = "personal" if note_type in PERSONAL_FAMILY else note_type
     note_id = as_int(args.get("note_id"), "note_id")
     note = _MODELS[family].objects.filter(note_id=note_id).first()
     if writing and note is not None and str(getattr(note, "team_id", "") or "") != ctx.team_id:
-        raise other_team_note(family, note, ctx, exists=False)
+        raise other_team_note(family, note, ctx, need=writing, exists=False)
     if (
         note is None
         or (

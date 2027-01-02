@@ -777,7 +777,8 @@ class ViewOnlyAgentGateTests(_ViewOnlyCase):
         args = {"task_id": self.task.task_id, "body_text": "hello"}
         self.assertEqual(self.gate(args, self.b_editor), PROJECT_MESSAGE)
         self.assertEqual(
-            _archived_write_refusal("add_comment", args, str(self.b_editor.id), self.team_id), PROJECT_MESSAGE
+            _archived_write_refusal("add_comment", args, str(self.b_editor.id), self.team_id),
+            PROJECT_MESSAGE,
         )
         self.assertIsNone(self.gate(args, self.a_owner))
         self.allow_editing()

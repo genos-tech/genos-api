@@ -23,7 +23,7 @@ from django.conf import settings
 
 from origin.search_engine.agent.tools import Tool, ToolContext
 from origin.search_engine.agent.tools.base import ToolError
-from origin.services import html_note_limits, html_notes
+from origin.services import html_notes
 from origin.views.public.mcp.html_notes.guide import rules_text
 
 log = logging.getLogger(__name__)

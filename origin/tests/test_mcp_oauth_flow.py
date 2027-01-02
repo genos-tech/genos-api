@@ -383,6 +383,7 @@ class TestTheConnectionIsAskedEveryTime(FlowBase):
         for presented, said in (
             (token, "Invalid or expired access token."),
             ("not-a-token", "This connection has ended. Connect the app again."),
+            ("gnos_x", "Send an API key as `Authorization: ApiKey <key>`, not as a Bearer token."),
         ):
             with self.subTest(said=said):
                 res = self.mcp(presented)

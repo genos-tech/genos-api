@@ -41,6 +41,7 @@ from origin.models.note.chat_note_models import ChatNoteMaster
 from origin.models.note.html_note_models import NoteHtmlRevision
 from origin.models.note.personal_note_models import PersonalNoteMaster
 from origin.models.note.task_note_models import TaskNoteMaster
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import ToolContext, ToolError, ToolForbidden
 from origin.search_engine.agent.tools.create_note import (
     _create_chat_note,
@@ -1001,7 +1002,7 @@ def _tag_saved_page(result: dict[str, Any], tag_names: list[str], ctx: ToolConte
 
 def check_replaceable(args: dict[str, Any], ctx: ToolContext):
     """The HTML note `args` names, when this member may replace its page now; else the refusal."""
-    ref = load_readable_note(args, ctx, writing=True)
+    ref = load_readable_note(args, ctx, writing=shared_write.NOTE_EDIT)
     note = ref.note
     if getattr(note, "body_format", BODY_FORMAT_BLOCKNOTE) != BODY_FORMAT_HTML:
         # Never convert: a BlockNote note's blocks, comments and history would be lost.

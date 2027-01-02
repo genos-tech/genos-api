@@ -15,6 +15,7 @@ from typing import Any
 from apis.request_id import log_failure
 from origin.models.note.personal_note_models import PersonalNoteFolder
 from origin.search_engine.agent.parity import parity_on
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.note_access import load_readable_note
 from origin.services.note_favorites import (
@@ -54,7 +55,7 @@ def _folder(args: dict[str, Any], ctx: ToolContext, favorite: bool) -> dict[str,
 
 
 def _note(args: dict[str, Any], ctx: ToolContext, favorite: bool) -> dict[str, Any]:
-    ref = load_readable_note(args, ctx, writing=True)
+    ref = load_readable_note(args, ctx, writing=shared_write.NOTE_STAR)
     try:
         if favorite:
             changed = star_note(

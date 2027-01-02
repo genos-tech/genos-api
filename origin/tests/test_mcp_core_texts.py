@@ -12,9 +12,7 @@ from django.test import SimpleTestCase, override_settings
 from origin.models.common.api_key_models import SCOPE_WRITE
 from origin.views.public.mcp import surfaces, tools
 
-_ALL_ON = {
-    name: True for name, value in settings.SEARCH_ENGINE.items() if isinstance(value, bool)
-}
+_ALL_ON = {name: True for name, value in settings.SEARCH_ENGINE.items() if isinstance(value, bool)}
 
 
 def _strings(node):
@@ -85,7 +83,12 @@ class CoreToolTextTests(SimpleTestCase):
         )
         with override_settings(HTML_NOTES=True, HTML_NOTE_UPLOAD=True):
             said = sorted(
-                {(tool, s) for tool, text in _core_texts() for s in _sentences(text) if plan.search(s)}
+                {
+                    (tool, s)
+                    for tool, text in _core_texts()
+                    for s in _sentences(text)
+                    if plan.search(s)
+                }
             )
         self.assertEqual(said, [])
 
@@ -100,14 +103,21 @@ class SayWhereTests(SimpleTestCase):
         self.assertEqual(
             self.say("Use `assign_task` or `list_sprints`, e.g. list_sprints. Then stop."),
             "Use `assign_task` or `list_sprints`, e.g. list_sprints "
-            "(full endpoint only: `assign_task`, `list_sprints`). Then stop.",
+            "(not on `core`: `assign_task`, `list_sprints`). Then stop.",
         )
 
     def test_a_text_with_no_period_and_one_that_already_says_it(self):
         self.assertEqual(
             self.say("From `list_sprints`"),
-            "From `list_sprints` (full endpoint only: `list_sprints`)",
+            "From `list_sprints` (not on `core`: `list_sprints`)",
         )
-        said = "On the full endpoint use `assign_task`."
+        said = "It is not on `core`: `assign_task`."
         self.assertEqual(self.say(said), said)
         self.assertEqual(self.say("Nothing\n\nto say here."), "Nothing\n\nto say here.")
+
+    def test_a_core_tool_says_it_on_every_endpoint_in_words_true_on_each(self):
+        """`list_milestones` and `manage_milestone` are both on `/mcp/projects`, so the words are
+        about `core` and do not call the other tool unavailable where the text is read."""
+        text = tools.description_for(tools.BY_NAME["list_milestones"])
+        self.assertIn("(not on `core`: `manage_milestone`)", text)
+        self.assertNotIn("full endpoint only", text)

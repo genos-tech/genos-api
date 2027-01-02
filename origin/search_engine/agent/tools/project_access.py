@@ -33,10 +33,14 @@ def require_team_member(ctx: ToolContext) -> None:
 
 
 def load_project(
-    raw_project_id: Any, ctx: ToolContext, *, needs: str = shared_write.MEMBER
+    raw_project_id: Any,
+    ctx: ToolContext,
+    *,
+    needs: str = shared_write.MEMBER,
+    access: bool = False,
 ) -> ProjectMaster:
     """`needs`: what the app asks of a person for this write (`shared_write`), for the words about
-    another team's shared project."""
+    another team's shared project. `access`: the write changes who has access."""
     project_id = as_int(raw_project_id, "project_id")
     try:
         project = ProjectMaster.objects.get(project_id=project_id, is_deleted=False)
@@ -49,6 +53,7 @@ def load_project(
             ctx,
             f"Project {project_id} not found. Get ids from `list_projects`.",
             needs=needs,
+            access=access,
         )
     if project_hidden_from(project, ctx.user_id):
         # Hidden = the same words as a missing one to a non-member (MIP-1947).

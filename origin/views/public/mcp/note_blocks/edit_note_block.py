@@ -15,7 +15,7 @@ from typing import Any
 
 from apis.request_id import log_failure
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
-from origin.search_engine.agent.tools import Tool, ToolContext
+from origin.search_engine.agent.tools import Tool, ToolContext, shared_write
 from origin.search_engine.agent.tools.base import ToolError, ToolForbidden
 from origin.search_engine.agent.tools.body_limits import check_body_size
 from origin.search_engine.agent.tools.body_mentions import notify_note_mentions
@@ -244,7 +244,7 @@ def run_edit(
     base_hash = _base_hash(args.get("base_block_hash"), read_tool)
     new_blocks = _new_blocks(op, args.get("content_text"), ctx)
 
-    ref = load_readable_note(args, ctx, writing=True)
+    ref = load_readable_note(args, ctx, writing=shared_write.NOTE_EDIT)
     if not has_write_permission(
         owner_id=getattr(ref.note, "owner_id", None),
         note_id=ref.note_id,

@@ -2744,9 +2744,7 @@ def _no_card_code(tool_name: str, error: str) -> dict[str, str]:
     return {"refusal_code": chat_write.refusal_code(tool_name, error)}
 
 
-def _archived_write_refusal(
-    tool_name: str, args: dict[str, Any], user_id, team_id
-) -> str | None:
+def _archived_write_refusal(tool_name: str, args: dict[str, Any], user_id, team_id) -> str | None:
     """The shared archive refusal when an approved write would change an archived project's data
     (MIP-1917). These tools write straight to the database, so the services' guard cannot reach
     them. Same tool list and same text as the MCP surface."""

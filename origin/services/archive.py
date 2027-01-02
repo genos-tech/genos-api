@@ -154,9 +154,7 @@ def _readable_here(found: set[int], tasks: set[int], user_id, team_id) -> set[in
     return readable
 
 
-def archived_refusal_for_args(
-    args: dict, user_id, *, team_id, access_only=False
-) -> str | None:
+def archived_refusal_for_args(args: dict, user_id, *, team_id, access_only=False) -> str | None:
     """The shared refusal text when a write tool call touches an archived project, or one the
     caller may only view, else None. Said only of what the caller can read from `team_id`.
     For the MCP gate (MIP-1887): checks the project the call names, and the project of each task,
