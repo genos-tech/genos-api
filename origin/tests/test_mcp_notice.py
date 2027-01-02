@@ -38,10 +38,12 @@ from origin.tests.status_reason_support import with_reason
 from origin.tests.test_mcp_endpoint import McpBase
 from origin.views.public.mcp import tools as mcp_tools
 
-# The four risky kinds MIP-2063 added to the table. The migrations that carried an opt-out to an
-# earlier switch (0241, 0248) spell out their own keys and know nothing of these.
-RISKY_KINDS_2063 = frozenset(
+# The switches added after the migrations that carried an opt-out to an earlier one (0241, 0248):
+# the four risky kinds of MIP-2063 and the delete of a task (MIP-4324). Those migrations spell out
+# their own keys and know nothing of these.
+ADDED_SINCE_THE_CARRIES = frozenset(
     {
+        "ai_app_task_deleted",
         "ai_app_note_sharing",
         "ai_app_project_members",
         "ai_app_refusal_burst",
@@ -273,11 +275,12 @@ class TheSwitchAndTheFailureModeTests(NoticeBase):
                 "ai_app_note_sharing",
                 "ai_app_project_members",
                 "ai_app_refusal_burst",
+                "ai_app_task_deleted",
                 "ai_app_todo_deleted",
             ],
         )
-        self.assertEqual(len(switches.KEYS), 17)
-        self.assertEqual(len(set(switches.KEYS)), 17)
+        self.assertEqual(len(switches.KEYS), 18)
+        self.assertEqual(len(set(switches.KEYS)), 18)
 
     def test_on_by_default_and_another_category_does_not_turn_it_off(self):
         NotificationPreference.objects.create(user=self.user, category_settings={"chats": False})
@@ -316,7 +319,7 @@ class TheOldSwitchIsCarriedOverTests(NoticeBase):
         # ever knew the twelve it spells out, and must not change when the table does.
         self.assertEqual(
             set(module.AI_APP_KEYS),
-            set(switches.KEYS) - {"ai_app_note_commented"} - RISKY_KINDS_2063,
+            set(switches.KEYS) - {"ai_app_note_commented"} - ADDED_SINCE_THE_CARRIES,
         )
         module.carry_the_old_switch(apps, None)
         return module
@@ -350,8 +353,8 @@ class TheNewSwitchFollowsAnOptOutTests(NoticeBase):
         module = importlib.import_module("origin.migrations.0248_ai_app_note_commented_carry")
         self.assertEqual(
             set(module.EARLIER_KEYS) | {module.NEW_KEY},
-            set(switches.KEYS) - RISKY_KINDS_2063,
-            "the table (before the four risky kinds of MIP-2063) and the migration agree",
+            set(switches.KEYS) - ADDED_SINCE_THE_CARRIES,
+            "the table (before the switches added since) and the migration agree",
         )
         module.carry_the_opt_out(apps, None)
         return module

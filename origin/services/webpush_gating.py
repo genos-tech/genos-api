@@ -244,8 +244,9 @@ def _activity_targets(act) -> dict:
     if not _present(task) and message is not None:
         task = getattr(message, "task_id", None)
     # A notice about several things an AI app did carries only its first task (`mcp_notice._emit`).
-    # One muted task must not silence the news of the others (MIP-4170).
-    if meta.get("aiApp") and (meta.get("count") or 1) > 1:
+    # One muted task must not silence the news of the others (MIP-4170). A new milestone with many
+    # tasks counts 1 and is `bulk`.
+    if meta.get("aiApp") and ((meta.get("count") or 1) > 1 or meta.get("bulk")):
         task = None
 
     return {
