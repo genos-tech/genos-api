@@ -259,14 +259,14 @@ def build_message(user, *, kind: str, labels: list[str], when: datetime, team_na
     lang = lang if lang in _COPY else "en"
     copy = _COPY[lang]
     names = [n for n in dict.fromkeys(_one_line(v) for v in labels) if n]
-    # Somebody else chose an app's name or a webhook's address. Key labels are the holder's own.
-    if kind != KIND_API_KEY:
-        names = [without_link(n) for n in names]
+    # Somebody else may have chosen any of them: an app's name, a webhook's address, and also a
+    # key's or a team's name, by whoever was signed in at the time.
+    names = [without_link(n) for n in names]
     several = len(names) > 1 and kind != KIND_WEBHOOK
     listed = ", ".join(names[:MAX_NAMES]) + (" ..." if len(names) > MAX_NAMES else "")
     fields = {
         "name": user.username,
-        "team": _one_line(team_name),
+        "team": without_link(_one_line(team_name)),
         "label": names[0] if names else "-",
         "labels": listed or "-",
         "when": when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M"),

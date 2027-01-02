@@ -426,9 +426,21 @@ class AppNameInCopyTests(SimpleTestCase):
         )
         self.assertIn(": Helper 2.1, help[.]example[.]com.", message["context"]["body"])
 
-    def test_key_names_are_left_and_webhook_hosts_are_written_without_a_link(self):
-        self.assertIn('"deploy.example.com"', self._said("deploy.example.com", "api_key"))
+    def test_key_names_and_webhook_hosts_are_written_without_a_link(self):
+        self.assertIn('"deploy[.]example[.]com"', self._said("deploy.example.com", "api_key"))
         self.assertIn("hooks[.]example[.]com", self._said("hooks.example.com", "webhook"))
+
+    def test_a_team_name_is_written_without_a_link(self):
+        message = support_cutoff_mail.build_message(
+            mock.Mock(language="en", username="Ben"),
+            kind=support_cutoff_mail.KIND_WEBHOOK,
+            labels=["hooks.example.com"],
+            when=timezone.now(),
+            team_name="reset.example.com",
+        )
+        self.assertIn("reset[.]example[.]com", message["subject"])
+        self.assertIn("reset[.]example[.]com", message["context"]["body"])
+        self.assertNotIn("reset.example.com", str(message))
 
     def test_a_long_name_is_cut_before_its_dots_are_written(self):
         name = "a." + "b" * 74 + ".example.com"
