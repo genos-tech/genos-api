@@ -279,22 +279,14 @@ def run_list_projects(args: dict[str, Any], ctx) -> dict[str, Any]:
 
     from origin.models.project.prj_models import (  # noqa: PLC0415
         ProjectMaster,
-        ProjectMembers,
         working_days_field,
     )
+    from origin.search_engine.agent.tools.project_scope import read_reach  # noqa: PLC0415
 
-    member_project_ids = set(
-        ProjectMembers.objects.filter(
-            attendee_id=ctx.user_id,
-            project__team_id=ctx.team_id,
-            project__is_deleted=False,
-        ).values_list("project_id", flat=True)
-    )
-    if not member_project_ids:
+    project_ids = read_reach(ctx).project_ids
+    if not project_ids:
         return {"projects": [], "__summary__": "No accessible projects found."}
-    qs = ProjectMaster.objects.filter(
-        team_id=ctx.team_id, is_deleted=False, project_id__in=member_project_ids
-    )
+    qs = ProjectMaster.objects.filter(is_deleted=False, project_id__in=project_ids)
     name_filter = (args.get("name_filter") or "").strip()
     if name_filter:
         qs = qs.filter(Q(project_name__icontains=name_filter) | Q(code__icontains=name_filter))
@@ -306,6 +298,8 @@ def run_list_projects(args: dict[str, Any], ctx) -> dict[str, Any]:
             "is_private": p.is_private,
             "member_count": p.member_count,
             **({"archived": True} if p.archived_at else {}),  # MIP-1852: only when true
+            # Only when true: another team's project, readable here and changed there.
+            **({"shared_from_another_team": True} if str(p.team_id) != ctx.team_id else {}),
             **working_days_field(p),
         }
         for p in qs.annotate(member_count=Count("project_members")).order_by(

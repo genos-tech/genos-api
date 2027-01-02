@@ -23,8 +23,8 @@ from apis.request_id import log_failure
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
 from origin.search_engine.agent.chip_syntax import CHIP_SYNTAX_HINT
-from origin.search_engine.agent.tools import task_access
-from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError, ToolForbidden
+from origin.search_engine.agent.tools import shared_write, task_access
+from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.blocknote_md import markdown_to_blocks
 from origin.search_engine.agent.tools.body_limits import check_body_size
 from origin.search_engine.agent.tools.entity_chips import chip_resolver
@@ -95,9 +95,7 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     except TaskMaster.DoesNotExist:
         raise ToolError(f"Task {task_id} not found.")
     if str(getattr(task, "team_id", "") or "") != ctx.team_id:
-        # The words of a missing one, so a guessed id does not say which tasks exist in other
-        # teams (MIP-1531); the class still counts toward the MCP refusal alarm.
-        raise ToolForbidden(f"Task {task_id} not found.")
+        raise shared_write.other_team_task(task, ctx)
     if task_is_gone(task):
         # MIP-1621 (`AGENT_PARITY_FOLLOWUPS`): a deleted task and a task of a soft-deleted project read as a
         # missing task, before the ACL check, so no refusal says the task exists.
