@@ -23,6 +23,7 @@ item itself; email's address names the team here, push adds it when it sends (`w
 This module writes nothing and sends nothing.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from functools import partial
@@ -59,6 +60,9 @@ TYPED_TO_SELF = "a mention of oneself that the person typed"
 OWN_ASSIGNMENT = "a task made for oneself"
 MUTED = "the person muted where it happened"
 SWITCHED_OFF = "the person switched this kind off"
+
+# A chat or thread id as a link may carry it: a number or a UUID.
+_URL_ID = re.compile(r"\d{1,15}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
 
 @dataclass(frozen=True)
@@ -326,23 +330,33 @@ def _task_url(meta: dict) -> str:
 
 def _note_url(meta: dict, surface_type: int) -> str:
     """Deep-link for a note surface mention. Best-effort: a precise note
-    link when `meta` carries the note id (+ routing for task / chat
-    notes), else the notes workspace root."""
+    link when `meta` carries the note id (+ routing for task, project and
+    chat notes), else the notes workspace root."""
     meta = meta or {}
     note_id = meta.get("noteId")
     if surface_type == SURFACE_PERSONAL_NOTE and note_id:
         return f"/workspace/notes/my/{note_id}"
-    if (
-        surface_type == SURFACE_TASK_NOTE
-        and note_id
-        and meta.get("projectId")
-        and meta.get("taskId")
-    ):
-        return (
-            f"/workspace/notes/task/project/{meta['projectId']}"
-            f"/task/{meta['taskId']}/note/{note_id}"
-        )
+    if surface_type == SURFACE_TASK_NOTE and note_id and (project_id := meta.get("projectId")):
+        # A note of a project may belong to no task (MIP-4310).
+        task = f"/task/{meta['taskId']}" if meta.get("taskId") else ""
+        return f"/workspace/notes/task/project/{project_id}{task}/note/{note_id}"
+    if surface_type == SURFACE_CHAT_NOTE and note_id:
+        return _chat_note_url(meta, note_id)
     return "/workspace/notes"
+
+
+def _chat_note_url(meta: dict, note_id) -> str:
+    """A note of a chat, or of a thread in one (thread 0: the chat's own). The chat's ids are the
+    ones the row was filed with, which may come from a client: anything that is no id opens the
+    notes start page."""
+    chat, thread = str(meta.get("chatId") or ""), str(meta.get("threadId") or 0)
+    try:
+        token = ChannelKind(int(meta.get("chatType"))).label
+    except (TypeError, ValueError):
+        return "/workspace/notes"
+    if not (_URL_ID.fullmatch(chat) and _URL_ID.fullmatch(thread)):
+        return "/workspace/notes"
+    return f"/workspace/notes/chat/{token}/{chat}/thread/{thread}/note/{note_id}"
 
 
 def _push_spec(act, *, minimal: bool = False, task_link: NoticeLink | None = None) -> dict | None:

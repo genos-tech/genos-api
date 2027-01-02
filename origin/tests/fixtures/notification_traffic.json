@@ -334,15 +334,15 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Aoi mentioned you", "subtitle": "", "body": "Colours", "url": "/workspace/notes", "category": "mention_note", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi mentioned you", "subtitle": "", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "category": "mention_note", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "mention_note", "title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes"}
+      {"category": "mention_note", "title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303"}
     ]
   },
   "chat_note_comment_mention.person": {
@@ -350,15 +350,15 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 3, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "isComment": true, "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "tag": "mention_note:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Aoi mentioned you", "subtitle": "", "body": "Colours", "url": "/workspace/notes", "category": "mention_note", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi mentioned you", "subtitle": "", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "category": "mention_note", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": [
-      {"category": "mention_note", "title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes"}
+      {"category": "mention_note", "title": "Aoi mentioned you", "body": "Colours", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303"}
     ]
   },
   "chat_note_mention.self": {
@@ -376,12 +376,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 1, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 8, "actor": {"userId": "00000000-0000-4000-8000-000000000002", "userName": "Aoi", "userEmail": "aoi@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"firstLineContent": "Can you look at this?", "tsSent": "2027-01-04T09:00:00Z", "noteId": 900303, "noteType": 3, "noteTitle": "Colours", "chatType": 2, "chatId": "00000000-0000-4000-8000-000000000022", "threadId": 0, "isComment": true, "isCommentParticipant": true}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Aoi commented", "body": "", "url": "/workspace/notes", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Aoi commented", "body": "", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "tag": "comments:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Aoi commented", "subtitle": "", "body": "", "url": "/workspace/notes", "category": "comments", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Aoi commented", "subtitle": "", "body": "", "url": "/workspace/notes/chat/gm/00000000-0000-4000-8000-000000000022/thread/0/note/900303", "category": "comments", "who": "00000000-0000-4000-8000-000000000002", "direct": 1, "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },

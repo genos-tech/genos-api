@@ -21,6 +21,7 @@ from __future__ import annotations
 from typing import Any
 
 from apis.request_id import log_failure
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import (
     Tool,
     ToolContext,
@@ -34,7 +35,7 @@ from origin.services.project_delete import delete_project, project_contents
 
 
 def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
-    project = load_project(args.get("project_id"), ctx)
+    project = load_project(args.get("project_id"), ctx, needs=shared_write.PROJECT_OWNER)
     require_member(project, ctx)
     if str(project.owner_id or "") != ctx.user_id:
         raise ToolForbidden("Only the project owner can delete the project.")

@@ -65,6 +65,7 @@ class _Writes(_SharedProject):
         }
         response = self.client.post(f"{MCP}?team_id={self.team_b.team_id}", body, format="json")
         self.assertEqual(response.status_code, 200, response.content)
+        assert "result" in response.json(), (name, response.json())
         return response.json()["result"]
 
     def said(self, name, arguments, person=None) -> str:

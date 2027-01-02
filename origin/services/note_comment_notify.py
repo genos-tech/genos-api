@@ -60,14 +60,20 @@ def _meta(note, note_type: int, comment_text: str) -> dict[str, Any]:
         if getattr(note, "project_id", None):
             meta["projectId"] = int(note.project_id)
     elif note_type == 3:
-        # A chat note lives inside a chat: carry its routing so a click opens it. Both ids are
-        # opaque (a legacy number or a v3 uuid) and are stored as they are.
-        if getattr(note, "chat_type", None) is not None and getattr(note, "channel_id", None):
-            meta["chatType"] = int(note.chat_type)
-            meta["chatId"] = str(note.channel_id)
-        if getattr(note, "is_thread", False) and getattr(note, "thread_root_id", None):
-            meta["threadId"] = str(note.thread_root_id)
+        meta.update(chat_note_routing(note))
     return meta
+
+
+def chat_note_routing(note) -> dict[str, Any]:
+    """A chat note lives inside a chat: what a row carries so a click opens it. Both ids are
+    opaque (a legacy number or a v3 uuid) and are stored as they are."""
+    routing: dict[str, Any] = {}
+    if getattr(note, "chat_type", None) is not None and getattr(note, "channel_id", None):
+        routing["chatType"] = int(note.chat_type)
+        routing["chatId"] = str(note.channel_id)
+    if getattr(note, "is_thread", False) and getattr(note, "thread_root_id", None):
+        routing["threadId"] = str(note.thread_root_id)
+    return routing
 
 
 def notify_note_comment(note, *, note_type: int, actor_id: str, comment_id: str, text: str) -> int:

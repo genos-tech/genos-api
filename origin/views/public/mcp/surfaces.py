@@ -21,8 +21,14 @@ every name listed exists.
 
 from __future__ import annotations
 
+import re
+
 FULL = "full"
 CORE = "core"
+
+# The words a tool text carries beside a tool `core` does not have (MIP-4306).
+ELSEWHERE = "not on `core`"
+_SENTENCE_BREAK = re.compile(r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(\s+)")
 
 # The core: what the genos-workflow skill calls, plus the tools with the most real use in the
 # 2026-11-15..21 log window (MIP-1594, findings note). Not in it on purpose:
@@ -297,3 +303,18 @@ def publishes(surface: str | None, name: str) -> bool:
     """Is `name` on this surface? The full catalog publishes every name."""
     names = tool_names(surface)
     return names is None or name in names
+
+
+def say_where(text: str, names: re.Pattern) -> str:
+    """`text`, a `core` tool's, with each sentence that names a tool `core` does not have
+    (`names`) saying so: a client of `core` is not offered that tool (MIP-4306). Done to the
+    published text, so the texts the in-app agent shares stay what they are."""
+    parts = _SENTENCE_BREAK.split(text)
+    for i in range(0, len(parts), 2):
+        named = list(dict.fromkeys(names.findall(parts[i])))
+        if not named or ELSEWHERE in parts[i]:
+            continue
+        end = parts[i][-1] if parts[i][-1] in ".!?" else ""
+        said = ", ".join(f"`{name}`" for name in named)
+        parts[i] = f"{parts[i].removesuffix(end)} ({ELSEWHERE}: {said}){end}"
+    return "".join(parts)
