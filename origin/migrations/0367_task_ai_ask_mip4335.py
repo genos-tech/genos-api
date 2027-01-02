@@ -8,7 +8,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('origin', '0365_note_task_chip_ids_idx'),
+        ('origin', '0366_ai_app_task_deleted_carry'),
     ]
 
     operations = [
