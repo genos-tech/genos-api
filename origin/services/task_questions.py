@@ -113,7 +113,8 @@ _HEDGE = re.compile(
     r"|however|never|not (?:yet|now)|no(?=\s*(?:[.:,;]|$)))\b|でも|ただし|ただ、|しかし|\()"
 )
 # A "Yes" that changes something, so a bare "Yes" does not mean it.
-_CHANGED_YES = re.compile(r"yes\W+but\b|.*\bwith (?:my )?(?:changes|edits)\b")
+_YES_BUT = re.compile(r"yes\W+but\b")
+_WITH_CHANGES = re.compile(r"\bwith (?:my )?(?:changes|edits)\b")
 _BRACKET_LABEL = r"^\(\s*(\w{1,3})\s*\)"
 # Later in that first sentence, words that say something else than the option: "all except the
 # last", "wait for counsel", "the second one only", "next week", "take B".
@@ -148,7 +149,7 @@ def _named_by_first_clause(options: list[str], recommendation: str) -> str | Non
     found = []
     for option in options:
         words = re.sub(_BRACKET_LABEL, r"\1:", option.strip()).casefold()
-        if head == "yes" and _CHANGED_YES.match(words):
+        if head == "yes" and (_YES_BUT.match(words) or _WITH_CHANGES.search(words)):
             continue
         # Also past the option's own "Yes, ", never past a "No, ", which would turn it around.
         if begins.match(words) or begins.match(re.sub(r"^yes\s*[,:]\s*", "", words)):
