@@ -571,8 +571,9 @@ class McpTests(mcp_calendar_tests.CalendarMcpBase):
             listed["inputSchema"]["properties"]["account"]["description"],
             mcp._for_its_surfaces(mcp.BY_NAME["list_calendar_events"], account),
         )
+        added = events_tool.FOLLOWUPS_DESCRIPTION_ADDITION
         self.assertIn(
-            events_tool.FOLLOWUPS_DESCRIPTION_ADDITION.replace("list_calendars", "list_calendars"),
+            mcp._for_its_surfaces(mcp.BY_NAME["list_calendar_events"], added),
             listed["description"],
         )
 
