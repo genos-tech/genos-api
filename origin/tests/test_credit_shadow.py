@@ -262,12 +262,20 @@ class CostRecordAgreesWithLedgerTests(_ShadowBase):
         self.assertEqual((row.absorbed_usd_micro, row.absorbed_jpy_milli), (0, 0))
 
     @SHADOW_ON
-    def test_the_record_never_says_more_than_the_ledger_took(self):
+    def test_a_rebuild_never_says_more_than_the_ledger_took(self):
         ctx = self._ctx()
         spend_recorder.open_request(ctx)
         self._spend_and_finish(ctx, tokens=100_000)
         first, posted = self._rows(ctx)
-        self._spend_and_finish(ctx, tokens=100_000)
+        # More events on the same request, and no settle: only a rebuild sees them.
+        token = spend._context.set(ctx)
+        try:
+            usage = CallUsage(provider="gemini", model="gemini-4-hydrogen")
+            usage.prompt_tokens = 100_000
+            spend.record_llm_call(usage)
+        finally:
+            spend._context.reset(token)
+        spend_recorder.close_request(ctx, result=AiRequestCost.RESULT_SUCCESS)
         row, after = self._rows(ctx)
         self.assertEqual(after, posted, "the posted charge stays")
         self.assertEqual(row.computed_usd_micro, 2 * first.computed_usd_micro)

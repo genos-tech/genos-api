@@ -161,7 +161,6 @@ _OPPOSITES = (
     ("送信", "受信"),
     ("ログイン", "ログアウト"),
 )
-_KIND_WORDS = frozenset().union(*(words for words, _ja in _INTENTS.values()))
 
 
 @dataclass(frozen=True)
@@ -182,15 +181,33 @@ class TitleKey:
 
 
 def _stem(word: str) -> str:
-    """Plural and -ing off, so "uploading images" meets "upload image". Only ever cuts a suffix:
-    the result is still a substring of the word, which `_probes` relies on."""
+    """Plural, -ing and a final "e" off, so "uploading images" meets "upload image" and
+    "refusing" meets "refuses". Only ever cuts a suffix: the result is still a substring of the
+    word, which `_probes` relies on."""
     if len(word) > 5 and word.endswith("ing"):
         word = word[:-3]
     if len(word) > 4 and word.endswith(("sses", "shes", "ches", "xes")) and word != "caches":
         word = word[:-2]
     elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
         word = word[:-1]
+    # "refuse" and what is left of "refusing" ("refu") meet. Not "theme", which would become
+    # "them" and be dropped, and not a short word: "note" is not "not".
+    if len(word) > 4 and word.endswith("e") and word != "theme":
+        word = word[:-1]
+        if word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
     return word
+
+
+def _stems(words: Iterable[str]) -> frozenset[str]:
+    """A word list as `_stem` leaves the words of a title."""
+    return frozenset(_stem(w) for w in words)
+
+
+_STOP_STEMS = _stems(_STOP)
+_INTENT_STEMS = {name: (_stems(words), ja) for name, (words, ja) in _INTENTS.items()}
+_ABOUT_STEMS = {name: (_stems(words), ja) for name, (words, ja) in _ABOUT.items()}
+_KIND_WORDS = frozenset().union(*(words for words, _ja in _INTENT_STEMS.values()))
 
 
 def _run_weights(run: str) -> Iterable[tuple[str, float]]:
@@ -243,14 +260,19 @@ def title_key(title: str) -> TitleKey:
     latin = [_stem(w.split("'")[0]) for w in _WORD.findall(text)]
     latin_words = set(latin)
     found_intents, found_about = set(), set()
-    for table, found in ((_INTENTS, found_intents), (_ABOUT, found_about)):
+    for table, found in ((_INTENT_STEMS, found_intents), (_ABOUT_STEMS, found_about)):
         for name, (words, japanese) in table.items():
             if any(w in words for w in latin) or any(j in text for j in japanese):
                 found.add(name)
 
     weights: dict[str, float] = {}
     for word in latin:
-        if len(word) > 1 and word not in _STOP and word not in _KIND_WORDS and not word.isdigit():
+        if (
+            len(word) > 1
+            and word not in _STOP_STEMS
+            and word not in _KIND_WORDS
+            and not word.isdigit()
+        ):
             weights[word] = 1.0
 
     japanese = text
@@ -275,7 +297,7 @@ def title_key(title: str) -> TitleKey:
             (n, side)
             for n, pair in enumerate(_OPPOSITES)
             for side, word in enumerate(pair)
-            if (word in latin_words if word.isascii() else word in text)
+            if (_stem(word) in latin_words if word.isascii() else word in text)
         ),
         negated=any(w in _NEGATIONS for w in latin),
     )

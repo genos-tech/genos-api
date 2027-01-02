@@ -164,6 +164,7 @@ from origin.views.public.mcp import (  # noqa: F401  (registers the MCP-only too
     hook_tools,
     html_notes,
     just_created,
+    just_created_notes,
     latest_comment,
     note_authorship,
     note_blocks,
@@ -952,6 +953,7 @@ CATALOG: tuple[McpTool, ...] = (
         # MIP-4275: the rows added first are marked with their sessions too (and MIP-4261).
         augment=_chain(
             just_created.with_just_created,
+            just_created_notes.with_just_created_notes,
             search_display_ids.with_display_ids,
             task_presence.with_recent_agent_marks,
         ),

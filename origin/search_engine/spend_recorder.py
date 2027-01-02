@@ -185,7 +185,7 @@ def finish_request(ctx: spend.SpendContext, *, result: str) -> None:
     replays); the ledger posting rides only on THIS function, so a
     rebuild is structurally incapable of re-posting history.
     """
-    close_request(ctx, result=result)
+    close_request(ctx, result=result, settling=True)
     settle_shadow_charge(ctx)
 
 
@@ -202,9 +202,10 @@ def settle_shadow_charge(ctx: spend.SpendContext) -> None:
 
     Reads the closed rollup row rather than recomputing: the row IS the
     settled statement (result, credits, both policy versions), and the
-    charge must match it exactly. The ledger's partial unique constraint
-    makes a double-settle (resumed leg re-finishing, retried close) a
-    no-op. Failed requests have shadow_credits 0 and post nothing.
+    charge must match it exactly. The row holds the cost of every leg so
+    far and `post_charge` takes only what the ledger is still missing, so
+    a retried close is a no-op and a resumed leg pays its difference.
+    Failed requests have shadow_credits 0 and post nothing.
     """
     if not _shadow_enabled():
         return
@@ -371,7 +372,7 @@ def open_request(
         log.debug("Failed to open AiRequestCost", exc_info=True)
 
 
-def close_request(ctx: spend.SpendContext, *, result: str) -> None:
+def close_request(ctx: spend.SpendContext, *, result: str, settling: bool = False) -> None:
     """Roll this request's events up onto its row.
 
     Derived from the EVENTS, not from the in-memory running total, so
@@ -441,12 +442,24 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         # The quote above exists only where an env ceiling is set. The
         # per-request maximum of the credit rules holds either way, and
         # the record must not say more was charged than the ledger takes.
-        limit_usd = _chargeable_usd_micro(ctx, result=result, eligible_usd=eligible_usd)
+        limit_usd = _chargeable_usd_micro(
+            ctx, result=result, eligible_usd=eligible_usd, settling=settling
+        )
         if limit_usd is not None and charged_usd > limit_usd:
             charged_usd = limit_usd
             limit_jpy = _usd_micro_to_jpy_milli(limit_usd)
             if limit_jpy > 0:  # 0 = no rate card to derive yen from
                 charged_jpy = min(charged_jpy, limit_jpy)
+
+        # A later leg that is never billed does not undo what an earlier one was charged.
+        if policy is not None and result not in policy.billable_results:
+            paid_milli = _charged_milli(ctx)
+            if paid_milli:
+                charged_usd = min(computed_usd, _milli_to_usd_micro(paid_milli, policy))
+                charged_jpy = min(computed_jpy, _usd_micro_to_jpy_milli(charged_usd))
+                # The credit reports add up these two: they keep what was charged.
+                shadow, eligible_usd = paid_milli, charged_usd
+                eligible_jpy = _usd_micro_to_jpy_milli(charged_usd)
 
         AiRequestCost.objects.update_or_create(
             request_id=ctx.request_id,
@@ -481,32 +494,42 @@ def close_request(ctx: spend.SpendContext, *, result: str) -> None:
         log.debug("Failed to close AiRequestCost", exc_info=True)
 
 
-def _chargeable_usd_micro(ctx: spend.SpendContext, *, result: str, eligible_usd: int) -> int | None:
+def _charged_milli(ctx: spend.SpendContext) -> int | None:
+    """What the ledger already holds for this request; None = no charge, or never billed."""
+    policy = _credit_policy()
+    if policy is None or ctx.surface not in policy.billable_surfaces:
+        return None
+    from origin.search_engine import credit_ledger  # noqa: PLC0415
+
+    return credit_ledger.charged_milli(ctx.request_id)
+
+
+def _milli_to_usd_micro(milli: int, policy) -> int:
+    return int(round(milli * policy.credit_usd * 1_000))
+
+
+def _chargeable_usd_micro(
+    ctx: spend.SpendContext, *, result: str, eligible_usd: int, settling: bool
+) -> int | None:
     """The most the credit rules let this request's row call "charged"; None = they set no limit.
 
     None for a surface or result that is never billed: the cost meter's `charged` then means what
-    it did before. Otherwise the capped `eligible_usd`, and no more than the charge the ledger
-    already holds for this request.
+    it did before. Otherwise the capped `eligible_usd`. When no charge follows this close
+    (`--rebuild`, credits off), also no more than the ledger already holds for the request.
     """
     policy = _credit_policy()
     if policy is None or ctx.surface not in policy.billable_surfaces:
         return None
     if result not in policy.billable_results:
         return None
+    if settling and _shadow_enabled():
+        return eligible_usd  # the ledger is brought up to it right after
 
-    from origin.search_engine.models import AiCreditEntry  # noqa: PLC0415
-
-    posted = (
-        AiCreditEntry.objects.filter(
-            request_id=ctx.request_id, entry_type=AiCreditEntry.ENTRY_CHARGE
-        )
-        .values_list("credits_milli", flat=True)
-        .first()
-    )
+    posted = _charged_milli(ctx)
     # A milli-credit is coarser than a micro-USD: only a real difference lowers the figure.
-    if posted is None or credits.credits_milli(eligible_usd, policy) <= -posted:
+    if posted is None or credits.credits_milli(eligible_usd, policy) <= posted:
         return eligible_usd
-    return int(round(-posted * policy.credit_usd * 1_000))
+    return _milli_to_usd_micro(posted, policy)
 
 
 #: `SpendContext.extra` key of a rollup row that is written only if something is spent.

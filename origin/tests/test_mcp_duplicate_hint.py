@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 from unittest import mock
 
+from django.test import SimpleTestCase
 from django.utils import timezone
 
 from origin.models.task.task_activity_models import TaskActivity
@@ -320,3 +321,39 @@ class MadeUpTitleTests(_Dupes):
                 )[0]
                 self.assertIn(task.task_id, [f["task_id"] for f in found], (older, new))
                 task.delete()
+
+
+class VerbFormTests(SimpleTestCase):
+    """A verb ending in "e" reads as one word with and without its ending (MIP-4291)."""
+
+    def _score(self, a, b):
+        return duplicates.same_work(duplicates.title_key(a), duplicates.title_key(b))
+
+    def test_the_forms_of_one_verb_meet(self):
+        for one, other in (
+            ("refuses", "refusing"),
+            ("closes", "closing"),
+            ("removes", "removing"),
+            ("creates", "creating"),
+            ("caches", "caching"),
+        ):
+            with self.subTest(one):
+                self.assertEqual(duplicates._stem(one), duplicates._stem(other))
+
+    def test_the_pair_that_was_missed(self):
+        self.assertGreater(
+            self._score(
+                "Sign-up form refuses email addresses with a plus sign",
+                "Fix the sign-up form refusing addresses with a plus sign",
+            ),
+            0,
+        )
+
+    def test_adding_and_removing_stay_two_jobs(self):
+        self.assertEqual(
+            self._score("Adding the archive button", "Removing the archive button"), 0.0
+        )
+
+    def test_short_words_and_theme_keep_their_letters(self):
+        self.assertEqual(set(duplicates.title_key("note theme").weights), {"note", "theme"})
+        self.assertFalse(duplicates.title_key("note").negated)

@@ -123,6 +123,9 @@ def inline_text(content: Any) -> str:
         return inline_text(content["content"])
     props = content.get("props") or {}
     kind = content.get("type")
+    if kind == "math":  # its source is a plain string, not a list of runs
+        source = content.get("content")
+        return source if isinstance(source, str) else ""
     if kind == "mention":
         return f"@{props.get('userName', '')}"
     if kind == "mentionGroup":

@@ -6,6 +6,7 @@ Every picture here is made up.
 import fcntl
 import io
 import os
+import tempfile
 import threading
 import time
 from unittest import mock
@@ -22,7 +23,7 @@ from .test_image_metadata_frames import _exif, _file, _read, _save
 from .test_media_small_pictures import SmallPictureBase
 
 _LARGE, _SMALL = (2600, 2000), (640, 480)
-_MAKE = 0x010F
+_MAKE, _ORIENTATION = 0x010F, 0x0112
 
 
 def _turned(size: tuple[int, int], fmt: str = "JPEG") -> bytes:
@@ -40,6 +41,15 @@ class _HeldTurn:
 
 
 class UploadTurnTests(_HeldTurn, SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        # A turn of its own: the tests running beside this one share the machine's.
+        own = tempfile.TemporaryDirectory()
+        self.addCleanup(own.cleanup)
+        lock = mock.patch.object(process, "LOCK_PATH", os.path.join(own.name, "turn.lock"))
+        lock.start()
+        self.addCleanup(lock.stop)
+
     def _stripped(self, data: bytes, name: str = "a.jpg") -> Image.Image:
         f = _file(name, data)
         self.assertTrue(strip_image_metadata(f))
@@ -55,7 +65,10 @@ class UploadTurnTests(_HeldTurn, SimpleTestCase):
                     self.subTest(fmt),
                     self.assertLogs(image_sanitize.logger, level="INFO") as said,
                 ):
-                    self.assertEqual(self._stripped(_turned(_LARGE, fmt), name).size, _LARGE)
+                    kept = self._stripped(_turned(_LARGE, fmt), name)
+                    self.assertEqual(kept.size, _LARGE)
+                    # Not turned in its pixels, so the tag that turns it stays.
+                    self.assertEqual(kept.getexif().get(_ORIENTATION), 6)
                     self.assertIn("Busy", said.output[0])
 
     def test_a_picture_of_few_pixels_needs_no_turn(self):
@@ -83,7 +96,12 @@ class UploadTurnTests(_HeldTurn, SimpleTestCase):
             return real(*args, **kwargs)
 
         sizes = []
-        with mock.patch.object(image_sanitize, "_upright", upright):
+        # Long enough for five decodes in a row on a busy machine (MIP-4284). One that got no
+        # turn in time would be kept unturned with its orientation tag, which is not this test.
+        with (
+            mock.patch.object(process, "WAIT_SECONDS", 600),
+            mock.patch.object(image_sanitize, "_upright", upright),
+        ):
             threads = [
                 threading.Thread(target=lambda: sizes.append(self._stripped(data).size))
                 for _ in range(5)

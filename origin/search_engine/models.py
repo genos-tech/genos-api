@@ -927,6 +927,9 @@ class AiCreditEntry(models.Model):
       * at most ONE `charge` per logical request ("charge one logical
         request, not every provider call" — and a retried close cannot
         double-bill);
+      * at most one `charge_topup` after each charge row, so a request's
+        rows form one chain and two settles of the same difference cannot
+        both post;
       * at most one `monthly` grant per (user, period, plan) — the
         idempotency of lazy granting under concurrent first-reads, with
         plan in the key so a mid-month upgrade posts its delta as a new
@@ -937,6 +940,10 @@ class AiCreditEntry(models.Model):
     ENTRY_CHARGE = "charge"
     ENTRY_REVERSAL = "reversal"
     ENTRY_EXPIRY = "expiry"
+    # What a request came to after its first charge (a run resumed after an approval). A row of its
+    # own, because a posted charge is never edited; `ref_id` is the charge row it follows.
+    ENTRY_CHARGE_TOPUP = "charge_topup"
+    CHARGE_TYPES = (ENTRY_CHARGE, ENTRY_CHARGE_TOPUP)
 
     KIND_MONTHLY = "monthly"
     KIND_PROMOTIONAL = "promotional"
@@ -1005,6 +1012,11 @@ class AiCreditEntry(models.Model):
                 fields=["request_id"],
                 condition=models.Q(entry_type="charge"),
                 name="uq_credit_charge_per_request",
+            ),
+            models.UniqueConstraint(
+                fields=["ref_id"],
+                condition=models.Q(entry_type="charge_topup"),
+                name="uq_credit_topup_per_row",
             ),
             models.UniqueConstraint(
                 fields=["user_id", "period", "plan"],

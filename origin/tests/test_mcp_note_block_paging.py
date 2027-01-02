@@ -332,3 +332,18 @@ class WhatIsPublishedTests(PagingBase):
     def test_the_limits_are_what_the_tests_assume(self):
         self.assertEqual(read.MAX_BLOCKS, 500)
         self.assertLess(read.CAPPED_PAGE_CHARS, rl.MCP_RESULT_MAX_CHARS)
+
+
+class InlineFormulaTextTests(PagingBase):
+    """An inline formula is part of its block's text (MIP-4286)."""
+
+    def test_the_source_is_shown_and_found(self):
+        formula = {"type": "math", "props": {}, "content": "E=mc^2"}
+        words = {"type": "text", "text": "Energy is ", "styles": {}}
+        self.note_with(
+            [{"id": "eq", "type": "paragraph", "content": [words, formula], "children": []}]
+        )
+
+        out = self.get(blocks_matching="mc^2")
+
+        self.assertEqual([b["text"] for b in out["blocks"]], ["Energy is E=mc^2"])
