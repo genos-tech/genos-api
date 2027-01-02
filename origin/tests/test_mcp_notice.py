@@ -442,6 +442,34 @@ class TheTaskDeleteSwitchFollowsAnOptOutTests(NoticeBase):
     def test_a_stored_value_for_the_new_switch_is_never_touched(self):
         self.assertIs(self.carry(ai_app_task_deleted=True)["ai_app_task_deleted"], True)
 
+    def carry_only(self, category_settings):
+        import importlib  # noqa: PLC0415
+
+        from django.apps import apps  # noqa: PLC0415
+
+        module = importlib.import_module("origin.migrations.0366_ai_app_task_deleted_carry")
+        pref, _ = NotificationPreference.objects.update_or_create(
+            user=self.user, defaults={"category_settings": category_settings}
+        )
+        module.carry_the_opt_out(apps, None)
+        pref.refresh_from_db()
+        return pref.category_settings
+
+    def test_switching_off_the_ones_that_start_on_is_switching_everything_off(self):
+        # What the page stores for a member who saw only these on and turned each one off.
+        shown_on = dict.fromkeys(switches.ON_BY_DEFAULT - {"ai_app_task_deleted"}, False)
+        self.assertIs(self.carry_only(shown_on)["ai_app_task_deleted"], False)
+
+    def test_one_of_them_never_touched_keeps_the_default(self):
+        shown_on = dict.fromkeys(switches.ON_BY_DEFAULT - {"ai_app_task_deleted"}, False)
+        del shown_on["ai_app_app_connected"]
+        self.assertNotIn("ai_app_task_deleted", self.carry_only(shown_on))
+
+    def test_a_switch_turned_on_beside_them_keeps_the_default(self):
+        shown_on = dict.fromkeys(switches.ON_BY_DEFAULT - {"ai_app_task_deleted"}, False)
+        chosen = {**shown_on, "ai_app_task_created": True}
+        self.assertNotIn("ai_app_task_deleted", self.carry_only(chosen))
+
 
 class NoteEditTests(NoticeBase):
     """ "Note edited" (MIP-1452): new, and off until the member turns it on."""
