@@ -33,7 +33,7 @@ from origin.models.project.prj_models import ProjectMembers
 from origin.models.task.task_models import TaskComments, TaskMaster
 from origin.models.task.task_question_models import TaskQuestion
 from origin.search_engine.agent.acl import task_acl_user_ids
-from origin.search_engine.agent.tools import task_access
+from origin.search_engine.agent.tools import shared_write, task_access
 from origin.search_engine.agent.tools.base import (
     ToolContext,
     ToolError,
@@ -162,7 +162,7 @@ def prepare_question(
         raise ToolError("`question` must be an object with at least `text`.")
     task = _task_of(args)
     if str(task.team_id or "") != ctx.team_id or task.is_deleted:
-        raise ToolError("Task not found.")
+        raise ToolError(shared_write.task_words(task, ctx) or "Task not found.")
     text = _text(raw.get("text"), "text", MAX_QUESTION, required=True)
     options_raw = raw.get("options") or []
     if not isinstance(options_raw, list) or len(options_raw) > MAX_OPTIONS:
@@ -246,7 +246,7 @@ def _readable_task(raw_task_id: Any, ctx: ToolContext) -> TaskMaster:
     except (TaskMaster.DoesNotExist, TypeError, ValueError):
         raise ToolError("Task not found.")
     if str(task.team_id or "") != ctx.team_id or task_is_gone(task) or task.is_deleted:
-        raise ToolError("Task not found.")
+        raise ToolError(shared_write.task_words(task, ctx) or "Task not found.")
     allowed = task_acl_user_ids(task.project_id, task.assignee_id, task.reporter_id)
     if ctx.user_id not in allowed:
         raise task_access.unreadable(task, ctx, "Not authorized to answer on this task.")

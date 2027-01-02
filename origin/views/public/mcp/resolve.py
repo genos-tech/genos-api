@@ -49,7 +49,8 @@ from django.db.models import Q
 from origin.models.task.milestone_models import MilestoneMaster
 from origin.models.task.task_models import TaskMaster
 from origin.search_engine.agent.acl import task_acl_user_ids
-from origin.search_engine.agent.tools.base import ToolError
+from origin.search_engine.agent.tools import shared_write
+from origin.search_engine.agent.tools.base import ToolContext, ToolError
 from origin.search_engine.agent.tools.project_gone import live_tasks_q
 from origin.services.task_number_alias import with_display_id
 from origin.views.utils.scope_guards import shared_projects_open_from
@@ -96,6 +97,18 @@ def _shared_task_ids(code: str, number: int, team_id: str, user_id: str) -> set[
             .values_list("task_id", flat=True)
         )
     return found
+
+
+def _refuse_shared_ref(code: str, number: int, team_id: str, user_id: str) -> None:
+    """A write never resolves a display id to another team's task. When the id names one the person
+    can read here, say why it cannot be changed, not that there is no such task (MIP-4298)."""
+    found = _shared_task_ids(code, number, team_id, user_id)
+    if not found:
+        return
+    task = TaskMaster.objects.select_related("project").get(task_id=min(found))
+    words = shared_write.task_words(task, ToolContext(team_id=team_id, user_id=user_id))
+    if words:
+        raise ToolError(words)
 
 
 def resolve_task_ref(ref, team_id: str, user_id: str | None = None, *, shared: bool = False) -> int:
@@ -161,6 +174,8 @@ def resolve_task_ref(ref, team_id: str, user_id: str | None = None, *, shared: b
                     "Pass the task's URL or numeric id."
                 )
             task_id = next(iter(found), None)
+        if task_id is None and not shared and user_id is not None:
+            _refuse_shared_ref(code, number, team_id, str(user_id))
         if task_id is None:
             raise ToolError(
                 f"No task {text} in this team. Check the project code, or find "

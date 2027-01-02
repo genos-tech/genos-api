@@ -36,6 +36,7 @@ from django.db.models import Q
 
 from apis.request_id import log_failure
 from origin.models.task.task_models import TaskDependency, TaskMaster
+from origin.search_engine.agent.tools import shared_write
 from origin.search_engine.agent.tools.base import Tool, ToolContext, ToolError
 from origin.search_engine.agent.tools.project_gone import held_or_live
 from origin.services.task_cache import invalidate_project_tasks_cache
@@ -103,8 +104,12 @@ def _run(args: dict[str, Any], ctx: ToolContext) -> dict[str, Any]:
     for key, pairs in (("add", to_add), ("remove", to_remove)):
         for blocker, blocked in pairs:
             for tid in (blocker, blocked):
-                if not _visible(tasks_by_id.get(tid)):
-                    errors.append(f"{key} {blocker} -> {blocked}: task {tid} not found.")
+                task = tasks_by_id.get(tid)
+                if not _visible(task):
+                    words = (shared_write.task_words(task, ctx) if task else None) or (
+                        f"task {tid} not found."
+                    )
+                    errors.append(f"{key} {blocker} -> {blocked}: {words}")
                     break
     if errors:
         raise ToolError(
