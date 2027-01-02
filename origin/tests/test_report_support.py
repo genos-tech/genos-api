@@ -17,7 +17,8 @@ from origin.models.common.inbox_models import ITEM_TYPE_CONTENT_REPORT, InboxIte
 from origin.models.common.ops_models import OpsAlert
 from origin.models.common.security_event_models import SecurityEvent
 from origin.models.common.team_models import TeamMaster, TeamMembers
-from origin.services import content_reports, operator_audit, report_handover
+from origin.models.common.user_models import CustomUser
+from origin.services import content_reports, operator_audit, report_handover, unread_badge
 from origin.tests.test_report_and_block import REPORTS, Base
 
 TICK = "origin.management.commands.ops_alert_tick"
@@ -314,3 +315,58 @@ class CommandTests(SupportBase):
         report = self.report_message()
         with self.assertRaisesMessage(CommandError, "Not found"):
             self.run_command("--show", str(report.pk), "--operator", "support")
+
+
+class SupportAppTests(SupportBase):
+    """MIP-4301: the app of somebody in support hears of a new report, and the icon number of the
+    closed app counts what waits for them."""
+
+    def signalled(self, act):
+        with mock.patch.object(content_reports, "push_inbox_changed") as push:
+            act()
+        return [call.args[0] for call in push.call_args_list]
+
+    def icon(self, user):
+        return unread_badge.unread_badge_total(user.pk, self.team.team_id)
+
+    def test_support_hears_of_a_report_that_goes_to_them(self):
+        message = self.message()
+        team_report = lambda: self.report_message(message=message, reason="spam")  # noqa: E731
+        self.assertEqual(self.signalled(team_report), [])
+        stronger = lambda: self.send(self.mika, self.item(message), reason="hate")  # noqa: E731
+        self.assertEqual(self.signalled(stronger), [self.support.pk])
+        at_once = lambda: self.report_message(reason="sexual")  # noqa: E731
+        self.assertEqual(self.signalled(at_once), [self.support.pk])
+
+    def test_support_hears_of_a_report_handed_over_later(self):
+        self.age(self.report_message(reason="spam"), hours=25)
+        self.assertEqual(self.signalled(report_handover.run), [self.support.pk])
+
+    def test_the_icon_counts_what_waits_for_support(self):
+        before = self.icon(self.support)
+        report = self.report_message(reason="hate")
+        self.report_message(reason="spam")  # for the team: not theirs
+        self.assertEqual(self.icon(self.support), before + 1)
+        self.call(self.support, "post", f"{REPORTS}{report.pk}/answer/", {"outcome": "kept"})
+        self.assertEqual(self.icon(self.support), before)
+
+    def test_a_report_that_is_also_a_request_of_theirs_counts_once(self):
+        CustomUser.objects.filter(pk=self.editor.pk).update(is_staff=True)
+        before = self.icon(self.editor)
+        self.age(self.report_message(reason="spam"), hours=25)
+        report_handover.run()
+        self.assertEqual(self.icon(self.editor), before + 1)
+
+    def test_nobody_else_pays_a_query_for_it(self):
+        self.report_message(reason="hate")
+        with CaptureQueriesContext(connection) as captured:
+            self.icon(self.mika)
+        self.assertFalse(
+            [q for q in captured.captured_queries if "content_report" in q["sql"].lower()]
+        )
+
+    def test_only_the_support_list_says_who_is_support(self):
+        queue = f"{REPORTS}?queue=support"
+        self.assertTrue(self.call(self.support, "get", queue).data["isSupport"])
+        self.assertFalse(self.call(self.mika, "get", queue).data["isSupport"])
+        self.assertNotIn("isSupport", self.call(self.support, "get", REPORTS).data)
