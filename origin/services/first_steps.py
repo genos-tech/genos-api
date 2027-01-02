@@ -19,6 +19,7 @@ The answer while waiting costs a handful of queries, whatever the team's size.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from origin.models.common.mcp_connection_models import McpConnection
@@ -40,9 +41,24 @@ from origin.views.utils.scope_guards import reachable_project_ids
 SCAN_LIMIT = 200
 STEP_LIMIT = 8
 PREVIEW_CHARS = 280
+# The longest unfinished word the preview drops to end at a whole one. Text with no space that near
+# (Japanese, Chinese, a long address) is cut at a character.
+LONGEST_WORD = 40
 DECISION_PREFIX = "Decision:"
 DONE_STATUS = "Closed"
 NOTE_PERSONAL, NOTE_TASK, NOTE_CHAT = 1, 2, 3
+
+
+def preview(text: str) -> str:
+    """`text` in at most `PREVIEW_CHARS`, ending with "…" when more follows (MIP-4308)."""
+    if len(text) <= PREVIEW_CHARS:
+        return text
+    cut = text[: PREVIEW_CHARS - 1]
+    if not text[len(cut)].isspace():
+        unfinished = re.search(r"\s\S{0,%d}$" % LONGEST_WORD, cut)
+        if unfinished:
+            cut = cut[: unfinished.start()]
+    return cut.rstrip() + "…"
 
 
 def build(*, viewer_id: Any, team_id: str) -> dict:
@@ -139,7 +155,7 @@ def _checklist(body: Any) -> list[dict]:
             text = body_text([{**block, "children": []}]).strip()
             if text:
                 done = isinstance(props, dict) and props.get("checked") is True
-                out.append({"title": text[:PREVIEW_CHARS], "done": done})
+                out.append({"title": preview(text), "done": done})
         if isinstance(block.get("children"), list):
             stack.extend(reversed(block["children"]))
     return out
@@ -202,7 +218,7 @@ def _note_record(note: dict, counts: dict) -> dict:
         "at": note["ts_created_at"].isoformat(),
         "title": note["title"],
         "note": where,
-        "preview": body_text(row.body)[:PREVIEW_CHARS],
+        "preview": preview(body_text(row.body)),
         "steps": [],
         "counts": counts,
     }
