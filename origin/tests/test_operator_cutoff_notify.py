@@ -366,6 +366,54 @@ class NotifyConnectionTests(ConnectionsBase):
         self.assertIn(second.application.name, mail.outbox[0].body)
         self.assertNotIn(self.conn.application.name, mail.outbox[0].body)
 
+    def test_an_app_name_that_looks_like_an_address_is_not_a_link(self):
+        self.app.name = "Helper https://help.example.com/x"
+        self.app.save(update_fields=["name"])
+        self._run("mcp-connection", str(self.conn.id), "--reason", "x", "--notify")
+        sent = mail.outbox[0]
+        for body in (sent.body, sent.alternatives[0][0]):
+            self.assertIn("Helper https[:]//help[.]example[.]com/x", body)
+            self.assertNotIn("example.com", body)
+
+
+class AppNameInCopyTests(SimpleTestCase):
+    def _said(self, name: str, kind=support_cutoff_mail.KIND_CONNECTION) -> str:
+        message = support_cutoff_mail.build_message(
+            mock.Mock(language="en", username="Ben"), kind=kind, labels=[name], when=timezone.now()
+        )
+        return message["context"]["body"] + message["context"]["ok"]
+
+    def test_dots_of_a_name_that_looks_like_an_address_are_bracketed(self):
+        for name, written in (
+            ("example.com", "example[.]com"),
+            ("www.Example.Com/a.b", "www[.]Example[.]Com/a[.]b"),
+            ("Get help at help.example.co", "Get help at help[.]example[.]co"),
+            ("k***@mail.example.com", "k***@mail[.]example[.]com"),
+            ("192.168.10.1", "192[.]168[.]10[.]1"),
+            ("http://intranet/x", "http[:]//intranet/x"),
+            ("пример.рф", "пример[.]рф"),
+            ("उदाहरण.भारत", "उदाहरण[.]भारत"),
+            ("हिन्दी.com", "हिन्दी[.]com"),
+            ("例え。jp", "例え[.]jp"),
+            ("example．ｃｏｍ", "example[.]ｃｏｍ"),
+            ("exam\u200bple.\u200bcom", "exam\u200bple[.]\u200bcom"),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(f'"{written}"', self._said(name))
+
+    def test_other_names_are_left_as_they_are(self):
+        for name in ("Claude", "Helper 2.1", "GPT-4.5 agent", "Acme Inc.", "Wait... what", "J. K."):
+            with self.subTest(name=name):
+                self.assertIn(f'"{name}"', self._said(name))
+
+    def test_key_names_and_webhook_hosts_are_not_changed(self):
+        self.assertIn('"deploy.example.com"', self._said("deploy.example.com", "api_key"))
+        self.assertIn("hooks.example.com", self._said("hooks.example.com", "webhook"))
+
+    def test_a_long_name_is_cut_before_its_dots_are_written(self):
+        name = "a." + "b" * 74 + ".example.com"
+        self.assertIn(f'"a[.]{"b" * 74}[.]exa"', self._said(name))
+
 
 class CopyTests(SimpleTestCase):
     def test_every_language_renders_every_kind(self):
