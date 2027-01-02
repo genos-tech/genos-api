@@ -133,7 +133,12 @@ class Command(CronCommand):
         unreadable: set = set()
         for row in rows:
             endpoint = row.endpoint
-            if endpoint is None or not endpoint.is_active:
+            # Read again for each row, not from the pass's copy: a pass runs for minutes, and an
+            # endpoint switched off meanwhile (by support, say) must get nothing more.
+            if (
+                endpoint is None
+                or not WebhookEndpoint.objects.filter(pk=endpoint.pk, is_active=True).exists()
+            ):
                 # Disabled between enqueue and delivery — drop it rather
                 # than retrying against an endpoint somebody turned off.
                 row.status = WebhookDelivery.STATUS_FAILED
@@ -236,4 +241,6 @@ class Command(CronCommand):
                 endpoint.id,
                 count,
             )
-        WebhookEndpoint.objects.filter(pk=endpoint.pk).update(**fields)
+        # Only one that is still on: a failed send must not overwrite when, or by what, it was
+        # switched off meanwhile.
+        WebhookEndpoint.objects.filter(pk=endpoint.pk, is_active=True).update(**fields)

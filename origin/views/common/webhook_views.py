@@ -11,13 +11,18 @@ add an exfiltration target.
 """
 
 import uuid
+from datetime import timedelta
 from urllib.parse import urlsplit
 
 from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
-from origin.models.common.security_event_models import SecurityAction
+from origin.models.common.security_event_models import (
+    SecurityAction,
+    SecurityEvent,
+    SecuritySource,
+)
 from origin.models.common.team_models import TeamMaster
 from origin.models.common.webhook_models import (
     ALL_EVENTS,
@@ -75,7 +80,32 @@ def _limit_response(plan: str, used: int, limit: int) -> Response:
     )
 
 
-def _serialize(e: WebhookEndpoint) -> dict:
+def _paused_by(team_id, endpoints: list) -> dict:
+    """`{webhook id: "support" | "maker"}` for those the security log says were paused: by Genos
+    support at a shell, or because their maker stopped managing the team (`webhook_reach`). One
+    with no such row (switched off by hand) gets no reason rather than a wrong one."""
+    off = [e for e in endpoints if not e.is_active and e.disabled_at]
+    if not off:
+        return {}
+    rows = (
+        SecurityEvent.objects.filter(
+            team_id=team_id,
+            action=SecurityAction.WEBHOOK_PAUSED,
+            target_type="webhook",
+            target_id__in=[str(e.id) for e in off],
+            # Written right after `disabled_at`: this keeps the read off the team's older rows.
+            ts_created_at__gte=min(e.disabled_at for e in off) - timedelta(minutes=5),
+        )
+        .order_by("event_id")
+        .values_list("target_id", "source")
+    )
+    return {
+        webhook_id: "support" if source == SecuritySource.OPERATOR else "maker"
+        for webhook_id, source in rows
+    }
+
+
+def _serialize(e: WebhookEndpoint, paused_by: str | None = None) -> dict:
     return {
         "id": str(e.id),
         "url": e.url,
@@ -86,6 +116,7 @@ def _serialize(e: WebhookEndpoint) -> dict:
         "is_active": e.is_active,
         "consecutive_failures": e.consecutive_failures,
         "disabled_at": e.disabled_at,
+        "paused_by": paused_by,
         "created_at": e.ts_created_at,
     }
 
@@ -259,8 +290,12 @@ class WebhookListCreateView(AuthenticatedAPIView):
         team, err = _require_manager(request, team_id)
         if err:
             return err
-        endpoints = WebhookEndpoint.objects.filter(team=team)
-        return Response({"webhooks": [_serialize(e) for e in endpoints]}, status=status.HTTP_200_OK)
+        endpoints = list(WebhookEndpoint.objects.filter(team=team))
+        paused_by = _paused_by(team.team_id, endpoints)
+        return Response(
+            {"webhooks": [_serialize(e, paused_by.get(str(e.id))) for e in endpoints]},
+            status=status.HTTP_200_OK,
+        )
 
     def post(self, request):
         # A webhook keeps receiving the team's chat and task payloads after the owner's password

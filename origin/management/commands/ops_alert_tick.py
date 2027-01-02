@@ -164,5 +164,5 @@ def _context(alert: OpsAlert) -> dict:
         "last_seen_at": alert.last_seen_at,
         "occurrences": alert.occurrences,
         "facts": _facts(alert.detail or {}),
-        "runbook": ops_alerts.runbook_url(alert.kind),
+        "runbook": ops_alerts.runbook_url(alert.kind, key=alert.key, detail=alert.detail),
     }
