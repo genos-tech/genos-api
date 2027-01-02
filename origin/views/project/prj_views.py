@@ -443,7 +443,7 @@ class ProjectMasterView(AuthenticatedAPIView):
 
             caller_id = request.user.id
             project_members = []
-            guest_ids = []
+            project_guests = []
             for attendee in raw_project_members:
                 # `ProjectMembers` has no `is_deleted` column (removal is a
                 # hard delete), but leaving/being removed from the TEAM
@@ -451,15 +451,16 @@ class ProjectMasterView(AuthenticatedAPIView):
                 # only `LeaveTeamView`'s self-leave path does. Re-check
                 # membership here so a stale row from another removal path
                 # can't outlive the team relationship it depends on.
+                rows = project_members
                 if not is_team_member(attendee["team__team_id"], attendee["attendee__id"]):
                     # A guest never has a team row, and is in the project all the same
-                    # (MIP-4315): named beside the roster, which stays the team's people.
-                    if attendee["member_role"] == GUEST:
-                        guest_ids.append(attendee["attendee__id"])
-                    continue
+                    # (MIP-4315): listed beside the roster, which stays the team's people.
+                    if attendee["member_role"] != GUEST:
+                        continue
+                    rows = project_guests
                 is_self = str(attendee["attendee__id"]) == str(caller_id)
                 location_shared = attendee["attendee__location_shared"]
-                project_members.append(
+                rows.append(
                     {
                         "teamId": attendee["team__team_id"],
                         "teamName": attendee["team__team_name"],
@@ -496,6 +497,11 @@ class ProjectMasterView(AuthenticatedAPIView):
                     }
                 )
 
+            # A guest is from outside the team: their row names them, as the project's chat
+            # does, and carries none of the profile a teammate sees.
+            for guest in project_guests:
+                guest.update(role="", currentLocation="", timezone="", aboutMe="", customStatus="")
+
             # Labels currently assigned to THIS project. Uncached
             # endpoint (the profile modal refetches on every open), so
             # unlike `ProjectsView` there's nothing to invalidate here.
@@ -526,7 +532,8 @@ class ProjectMasterView(AuthenticatedAPIView):
                 "workingDays": project_data["working_days"],
                 "tsCreatedAt": project_data["ts_created_at"],
                 "projectMembers": project_members,
-                "projectGuestIds": guest_ids,
+                "projectGuestIds": [guest["userId"] for guest in project_guests],
+                "projectGuests": project_guests,
                 "projectLabels": project_labels,
             }
 

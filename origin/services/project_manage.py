@@ -40,6 +40,7 @@ from origin.services.member_removal import (
 )
 from origin.services.member_roles import (
     ASSIGNABLE_ROLES,
+    GUEST,
     OWNER,
     can_manage,
     can_remove_member,
@@ -285,6 +286,10 @@ def change_member_role(project: ProjectMaster, user_id, role, *, request=None, a
     if row is None:
         raise ProjectRefused("That user is not a member of this project.", 404)
     previous = row.member_role
+    # A guest stays Guest, as a share writes them (MIP-4320). Someone who has since joined the
+    # team is no longer a guest, whatever their row says.
+    if previous == GUEST and not is_team_member(project.team_id, user_id):
+        raise ProjectRefused("A guest's role cannot be changed.", 400)
     row.member_role = role
     row.save(update_fields=["member_role", "ts_updated_at"])
     # A role chosen by hand outlives the group (MIP-2939).
