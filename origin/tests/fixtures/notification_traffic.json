@@ -912,12 +912,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "milestone", "count": 1, "items": [{"kind": "milestone", "id": 900401, "taskId": 900102, "projectId": 900201, "displayId": null, "title": "Launch", "url": ""}], "appFamily": "claude", "url": "", "projectId": 900201, "taskId": 900102}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted milestone Launch", "body": "Launch", "url": "/workspace", "tag": "ai_app_milestone_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted milestone Launch", "body": "Launch", "url": "/workspace/inbox/activities", "tag": "ai_app_milestone_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Claude deleted milestone Launch", "subtitle": "", "body": "Launch", "url": "/workspace", "category": "ai_app_milestone_deleted", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Claude deleted milestone Launch", "subtitle": "", "body": "Launch", "url": "/workspace/inbox/activities", "category": "ai_app_milestone_deleted", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -954,12 +954,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "deleted", "kind": "note", "count": 1, "items": [{"kind": "note", "id": 900301, "taskId": null, "projectId": null, "title": "Ideas for spring", "url": ""}], "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude deleted note Ideas for spring", "body": "Ideas for spring", "url": "/workspace", "tag": "ai_app_note_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude deleted note Ideas for spring", "body": "Ideas for spring", "url": "/workspace/inbox/activities", "tag": "ai_app_note_deleted:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Claude deleted note Ideas for spring", "subtitle": "", "body": "Ideas for spring", "url": "/workspace", "category": "ai_app_note_deleted", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Claude deleted note Ideas for spring", "subtitle": "", "body": "Ideas for spring", "url": "/workspace/inbox/activities", "category": "ai_app_note_deleted", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -1024,12 +1024,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "refused", "kind": "burst", "count": 1, "items": [], "refused": 25, "windowSeconds": 60, "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude was refused many requests in a minute", "body": "", "url": "/workspace", "tag": "ai_app_refusal_burst:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude was refused many requests in a minute", "body": "", "url": "/workspace/inbox/activities", "tag": "ai_app_refusal_burst:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Claude was refused many requests in a minute", "subtitle": "", "body": "", "url": "/workspace", "category": "ai_app_refusal_burst", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Claude was refused many requests in a minute", "subtitle": "", "body": "", "url": "/workspace/inbox/activities", "category": "ai_app_refusal_burst", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -1038,12 +1038,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "Claude Code", "credentialKind": "oauth", "tool": "tool", "verb": "connected", "kind": "app", "count": 1, "items": [{"kind": "app", "id": "c1", "title": "Claude Code", "url": ""}], "action": "connected", "appFamily": "claude", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "Claude was connected to your account", "body": "Claude Code", "url": "/workspace", "tag": "ai_app_app_connected:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "Claude was connected to your account", "body": "Claude Code", "url": "/workspace/inbox/activities", "tag": "ai_app_app_connected:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": "/ai-apps/claude-192.png", "badge": "/ai-apps/claude-badge-96.png", "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "Claude was connected to your account", "subtitle": "", "body": "Claude Code", "url": "/workspace", "category": "ai_app_app_connected", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "Claude was connected to your account", "subtitle": "", "body": "Claude Code", "url": "/workspace/inbox/activities", "category": "ai_app_app_connected", "who": "00000000-0000-4000-8000-000000000001", "app": "claude", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
@@ -1080,12 +1080,12 @@
       {"event": "activity.created", "data": {"id": "00000000-0000-4000-8000-000000001001", "activityType": 6, "recipientUserId": "00000000-0000-4000-8000-000000000001", "teamId": "00000000-0000-4000-8000-000000000011", "channelId": null, "channelKind": null, "messageId": null, "surfaceType": 10, "actor": {"userId": "00000000-0000-4000-8000-000000000001", "userName": "Mika", "userEmail": "mika@example.com", "avatarImgPath": null, "isSystemUser": false}, "message": null, "meta": {"aiApp": true, "app": "My script", "credentialKind": "api_key", "tool": "github_secret_scanning", "verb": "revoked", "kind": "app", "count": 1, "items": [{"kind": "app", "id": "00000000-0000-4000-8000-000000001002", "title": "My script", "url": ""}], "action": "leaked_key", "url": ""}, "isRead": false, "tsCreated": "2027-01-04T09:00:00Z"}}
     ],
     "push": [
-      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "body": "My script", "url": "/workspace", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
+      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "body": "My script", "url": "/workspace/inbox/activities", "tag": "ai_app:00000000-0000-4000-8000-000000001001", "team_id": "00000000-0000-4000-8000-000000000011", "badge_count": 1, "icon": null, "actions": [{"action": "open", "title": "Open"}]}
     ],
     "push_while_in_genos": [],
     "handed_to_mac_app": [],
     "phone": [
-      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "subtitle": "", "body": "My script", "url": "/workspace", "category": "ai_app", "who": "00000000-0000-4000-8000-000000000001", "team": "00000000-0000-4000-8000-000000000011"}
+      {"title": "GitHub found one of your API keys in a public place, so Genos revoked it. Create a new key if you still need one.", "subtitle": "", "body": "My script", "url": "/workspace/inbox/activities", "category": "ai_app", "who": "00000000-0000-4000-8000-000000000001", "team": "00000000-0000-4000-8000-000000000011"}
     ],
     "email": []
   },
