@@ -527,6 +527,8 @@ class CommentMentionOfAHolder(Cards):
     def test_the_row_carries_the_comment_and_not_the_task_card_message(self):
         (row,) = self.feed(self.assignee)["activities"]
 
+        # They can open the task, so the row names it. A card's text can be that very title.
+        self.assertEqual(row.pop("taskTitle"), self.held.title)
         text = json.dumps(row, default=str)
         self.assertIn(COMMENT_TEXT, text)
         # The task-card message the comment hangs under is only named by its opaque id.
